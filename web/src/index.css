@@ -1,0 +1,111 @@
+@import "tailwindcss";
+
+:root {
+  --font-display: "Chakra Petch", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+body {
+  font-family: var(--font-mono);
+  background-color: #0b0d10;
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.015) 0px,
+      rgba(255, 255, 255, 0.015) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(circle at 50% 0%, rgba(245, 166, 35, 0.07), transparent 60%);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* 拉丝金属面板质感 */
+.metal-panel {
+  background: linear-gradient(180deg, #171c22 0%, #11151a 100%);
+  border: 1px solid #28303b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 10px 24px rgba(0, 0, 0, 0.45);
+}
+
+/* CRT 显示屏扫描线与柔光 */
+.crt-screen {
+  background: radial-gradient(circle at 50% 20%, #101b16 0%, #070c0a 100%);
+  border: 1px solid #22352c;
+  box-shadow:
+    inset 0 0 28px rgba(0, 0, 0, 0.85),
+    inset 0 0 12px rgba(57, 255, 136, 0.06);
+  position: relative;
+}
+
+.crt-screen::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.16) 0px,
+    rgba(0, 0, 0, 0.16) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  opacity: 0.45;
+}
+
+/* 实体按键微凹触感 */
+.tactile-key {
+  background: linear-gradient(180deg, #242b34 0%, #181d24 100%);
+  border: 1px solid #353f4d;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 3px 0 #090b0e;
+  transition: transform 70ms ease, box-shadow 70ms ease, border-color 120ms ease;
+}
+
+.tactile-key:hover {
+  border-color: #f5a623;
+  color: #ffd98a;
+}
+
+.tactile-key:active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.6),
+    0 1px 0 #090b0e;
+}
+
+@keyframes urgentPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(255, 59, 48, 0.55);
+    border-color: rgba(255, 59, 48, 0.9);
+  }
+  50% {
+    box-shadow: 0 0 18px 2px rgba(255, 59, 48, 0.35);
+    border-color: rgba(255, 120, 110, 1);
+  }
+}
+
+.urgent-flash {
+  animation: urgentPulse 1.1s infinite ease-in-out;
+}
+
+/* 自定义深色滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0a0d10;
+}
+::-webkit-scrollbar-thumb {
+  background: #2b3542;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #404f62;
+}

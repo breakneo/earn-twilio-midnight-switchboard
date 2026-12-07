@@ -1,0 +1,431 @@
+import type { WebSocket } from "ws";
+import type {
+  LineId,
+  NpcId,
+  SessionState,
+  TelemetryEvent,
+} from "../../shared/types.js";
+import type { AppConfig } from "../config.js";
+import { isTwilioOutboundConfigured } from "../config.js";
+import {
+  analyzeOperatorPrompt,
+  appendTranscript,
+  createNewSession,
+  handleDtmfSequence,
+  handleInterrupt,
+  planCallbackOnDisconnect,
+} from "../game/engine.js";
+import type { EngineMutation } from "../game/engine.js";
+import { NPC_BY_ID, NPC_PROFILES } from "../game/npcs.js";
+import { streamNpcReply } from "../llm/provider.js";
+import type { SessionStore } from "../store/sessionStore.js";
+
+/**
+ * 实时遥测广播中心（向前端总机伴随台推送状态与事件）
+ */
+export class TelemetryHub {
+  private readonly clientsBySession = new Map<string, Set<WebSocket>>();
+  private readonly globalClients = new Set<WebSocket>();
+
+  subscribe(ws: WebSocket, sessionId?: string): void {
+    if (sessionId) {
+      let bucket = this.clientsBySession.get(sessionId);
+      if (!bucket) {
+        bucket = new Set();
+        this.clientsBySession.set(sessionId, bucket);
+      }
+      bucket.add(ws);
+    } else {
+      this.globalClients.add(ws);
+    }
+
+    ws.on("close", () => {
+      if (sessionId) {
+        const bucket = this.clientsBySession.get(sessionId);
+        bucket?.delete(ws);
+        if (bucket && bucket.size === 0) {
+          this.clientsBySession.delete(sessionId);
+        }
+      }
+      this.globalClients.delete(ws);
+    });
+  }
+
+  broadcast(event: TelemetryEvent): void {
+    const serialized = JSON.stringify(event);
+    const targets = new Set<WebSocket>(this.globalClients);
+    const sessionSockets = this.clientsBySession.get(event.sessionId);
+    if (sessionSockets) {
+      for (const s of sessionSockets) targets.add(s);
+    }
+    for (const socket of targets) {
+      if (socket.readyState === socket.OPEN) {
+        socket.send(serialized);
+      }
+    }
+  }
+}
+
+interface RelayInboundMessage {
+  type: "setup" | "prompt" | "dtmf" | "interrupt" | "error" | string;
+  callSid?: string;
+  sessionId?: string;
+  from?: string;
+  to?: string;
+  voicePrompt?: string;
+  digit?: string;
+  utteranceUntilInterrupt?: string;
+  durationUntilInterruptMs?: number;
+  description?: string;
+  customParameters?: Record<string, string>;
+}
+
+function sendJson(ws: WebSocket, data: Record<string, unknown>): void {
+  if (ws.readyState === ws.OPEN) {
+    ws.send(JSON.stringify(data));
+  }
+}
+
+/**
+ * 处理单条 Twilio ConversationRelay WebSocket 连接（同时兼容真电话与前端伴随台直连）
+ */
+export function attachConversationRelaySocket(
+  ws: WebSocket,
+  config: AppConfig,
+  store: SessionStore,
+  telemetry: TelemetryHub,
+  initialQuerySessionId?: string
+): void {
+  let session: SessionState | null = null;
+  let activeTurnGeneration = 0;
+
+  const emitTelemetry = (
+    type: TelemetryEvent["type"],
+    payload: Record<string, unknown>
+  ): void => {
+    if (!session) return;
+    telemetry.broadcast({
+      type,
+      sessionId: session.sessionId,
+      timestamp: new Date().toISOString(),
+      payload,
+    });
+  };
+
+  const syncState = (): void => {
+    if (!session) return;
+    store.save(session);
+    emitTelemetry("state_sync", { session });
+  };
+
+  const broadcastMutationEvents = (mutation: EngineMutation): void => {
+    for (const ev of mutation.events) {
+      emitTelemetry(ev.type, ev.payload);
+    }
+  };
+
+  const sendRelayLanguageAndVoiceConfig = (targetSession: SessionState): void => {
+    const activeNpc = targetSession.npcs[targetSession.activeLine];
+    // 标准 Twilio ConversationRelay 动态语言配置消息
+    sendJson(ws, {
+      type: "language",
+      ttsLanguage: "en-US",
+      transcriptionLanguage: "en-US",
+    });
+    // 伴随台/增强遥测同步当前声线与打断模式
+    emitTelemetry("state_sync", {
+      session: targetSession,
+      relayConfig: {
+        lineId: activeNpc.lineId,
+        voiceId: activeNpc.voiceId,
+        interruptible: activeNpc.interruptible,
+      },
+    });
+  };
+
+  const streamTextToRelay = async (
+    targetSession: SessionState,
+    text: string,
+    generation: number
+  ): Promise<void> => {
+    const activeNpc = targetSession.npcs[targetSession.activeLine];
+    const allowVoiceInterrupt = activeNpc.interruptible !== "dtmf";
+
+    const words = text.split(/(\s+)/);
+    for (let i = 0; i < words.length; i += 4) {
+      if (generation !== activeTurnGeneration) {
+        return; // 被玩家打断，立即停止推送剩余 token
+      }
+      const token = words.slice(i, i + 4).join("");
+      if (!token) continue;
+      sendJson(ws, {
+        type: "text",
+        token,
+        last: false,
+        interruptible: allowVoiceInterrupt,
+      });
+      emitTelemetry("token_chunk", {
+        lineId: activeNpc.lineId,
+        npcId: activeNpc.npcId,
+        token,
+        last: false,
+      });
+    }
+
+    if (generation !== activeTurnGeneration) return;
+
+    sendJson(ws, {
+      type: "text",
+      token: "",
+      last: true,
+      interruptible: allowVoiceInterrupt,
+    });
+    emitTelemetry("token_chunk", {
+      lineId: activeNpc.lineId,
+      npcId: activeNpc.npcId,
+      token: "",
+      last: true,
+    });
+
+    const entry = appendTranscript(targetSession, {
+      kind: "npc",
+      lineId: activeNpc.lineId,
+      npcId: activeNpc.npcId,
+      speaker: activeNpc.name,
+      text,
+      meta: {
+        voiceId: activeNpc.voiceId,
+        interruptible: activeNpc.interruptible,
+      },
+    });
+    emitTelemetry("transcript", { entry });
+  };
+
+  const ensureSession = (msg?: RelayInboundMessage): SessionState => {
+    if (session) return session;
+
+    const custom = msg?.customParameters || {};
+    const requestedSessionId =
+      custom.sessionId || msg?.sessionId || initialQuerySessionId;
+    const callerId = custom.callerId || msg?.from || "local-operator";
+
+    let loaded =
+      (requestedSessionId ? store.get(requestedSessionId) : undefined) ||
+      (callerId && callerId !== "local-operator"
+        ? store.getByCallerId(callerId)
+        : undefined);
+
+    if (!loaded) {
+      loaded = createNewSession(requestedSessionId, callerId);
+    }
+
+    loaded.inCall = true;
+    loaded.callCount += 1;
+    session = loaded;
+    store.save(session);
+    return session;
+  };
+
+  ws.on("message", async (rawData) => {
+    let msg: RelayInboundMessage;
+    try {
+      msg = JSON.parse(rawData.toString("utf-8")) as RelayInboundMessage;
+    } catch {
+      return;
+    }
+
+    if (msg.type === "setup") {
+      const current = ensureSession(msg);
+      const custom = msg.customParameters || {};
+      const isCallback = custom.callback === "true";
+      const requestedNpcId = custom.npcId as NpcId | undefined;
+      const requestedLineRaw = Number(custom.initialLine);
+
+      let initialLine: LineId = current.activeLine;
+      if (requestedNpcId && NPC_BY_ID[requestedNpcId]) {
+        initialLine = NPC_BY_ID[requestedNpcId].lineId;
+      } else if ([1, 2, 3, 4].includes(requestedLineRaw)) {
+        initialLine = requestedLineRaw as LineId;
+      }
+      current.activeLine = initialLine;
+
+      const activeNpc = current.npcs[initialLine];
+      const connEntry = appendTranscript(current, {
+        kind: "system",
+        lineId: initialLine,
+        speaker: "SWITCHBOARD",
+        text: isCallback
+          ? `[INCOMING CALLBACK CONNECTED] ${activeNpc.name} patched directly into your desk.`
+          : `[TRUNK CONNECTED] Call #${current.callCount} established on Line ${initialLine} (${activeNpc.name}).`,
+        meta: { callSid: msg.callSid || "local-trunk", isCallback },
+      });
+
+      emitTelemetry("call_connected", {
+        callSid: msg.callSid || "local-trunk",
+        isCallback,
+        lineId: initialLine,
+      });
+      emitTelemetry("transcript", { entry: connEntry });
+
+      const greeting =
+        isCallback && current.pendingCallback
+          ? current.pendingCallback.openingLine
+          : current.callCount > 1 && current.pendingCallback
+            ? current.pendingCallback.openingLine
+            : NPC_PROFILES[initialLine].greeting;
+
+      if (isCallback && current.pendingCallback) {
+        current.pendingCallback.triggered = true;
+      }
+
+      const gen = ++activeTurnGeneration;
+      await streamTextToRelay(current, greeting, gen);
+      syncState();
+      return;
+    }
+
+    const current = ensureSession(msg);
+
+    if (msg.type === "interrupt") {
+      activeTurnGeneration += 1;
+      const mutation = handleInterrupt(current, msg.utteranceUntilInterrupt);
+      broadcastMutationEvents(mutation);
+      if (mutation.spokenResponse) {
+        const gen = ++activeTurnGeneration;
+        await streamTextToRelay(current, mutation.spokenResponse, gen);
+      }
+      syncState();
+      return;
+    }
+
+    if (msg.type === "dtmf") {
+      const digitInput = (msg.digit || "").trim();
+      if (!digitInput) return;
+
+      activeTurnGeneration += 1;
+      const gen = activeTurnGeneration;
+      const mutation = handleDtmfSequence(current, digitInput);
+      broadcastMutationEvents(mutation);
+
+      if (mutation.switchedLine || mutation.interruptibleChanged) {
+        sendRelayLanguageAndVoiceConfig(current);
+      }
+
+      if (mutation.spokenResponse) {
+        await streamTextToRelay(current, mutation.spokenResponse, gen);
+      }
+
+      syncState();
+      return;
+    }
+
+    if (msg.type === "prompt") {
+      const voicePrompt = (msg.voicePrompt || "").trim();
+      if (!voicePrompt) return;
+
+      const gen = ++activeTurnGeneration;
+      const mutation = analyzeOperatorPrompt(current, voicePrompt);
+      broadcastMutationEvents(mutation);
+
+      if (mutation.switchedLine || mutation.interruptibleChanged) {
+        sendRelayLanguageAndVoiceConfig(current);
+      }
+
+      if (mutation.spokenResponse) {
+        await streamTextToRelay(current, mutation.spokenResponse, gen);
+        syncState();
+        return;
+      }
+
+      if (mutation.shouldCallLlm) {
+        const activeNpc = current.npcs[current.activeLine];
+        const allowVoiceInterrupt = activeNpc.interruptible !== "dtmf";
+        let fullReply = "";
+
+        fullReply = await streamNpcReply({
+          config,
+          session: current,
+          lineId: current.activeLine,
+          userPrompt: voicePrompt,
+          onToken: (token) => {
+            if (gen !== activeTurnGeneration) return;
+            sendJson(ws, {
+              type: "text",
+              token,
+              last: false,
+              interruptible: allowVoiceInterrupt,
+            });
+            emitTelemetry("token_chunk", {
+              lineId: activeNpc.lineId,
+              npcId: activeNpc.npcId,
+              token,
+              last: false,
+            });
+          },
+        });
+
+        if (gen === activeTurnGeneration) {
+          sendJson(ws, {
+            type: "text",
+            token: "",
+            last: true,
+            interruptible: allowVoiceInterrupt,
+          });
+          emitTelemetry("token_chunk", {
+            lineId: activeNpc.lineId,
+            npcId: activeNpc.npcId,
+            token: "",
+            last: true,
+          });
+
+          const npcEntry = appendTranscript(current, {
+            kind: "npc",
+            lineId: activeNpc.lineId,
+            npcId: activeNpc.npcId,
+            speaker: activeNpc.name,
+            text: fullReply,
+            meta: {
+              voiceId: activeNpc.voiceId,
+              interruptible: activeNpc.interruptible,
+            },
+          });
+          emitTelemetry("transcript", { entry: npcEntry });
+        }
+      }
+
+      syncState();
+      return;
+    }
+
+    if (msg.type === "error") {
+      const errEntry = appendTranscript(current, {
+        kind: "system",
+        lineId: current.activeLine,
+        speaker: "SWITCHBOARD",
+        text: `[LINE INTERFERENCE] ${msg.description || "Signal degradation detected."}`,
+      });
+      emitTelemetry("transcript", { entry: errEntry });
+      syncState();
+    }
+  });
+
+  ws.on("close", () => {
+    if (!session) return;
+    activeTurnGeneration += 1;
+    const callbackMode = isTwilioOutboundConfigured(config) ? "twilio" : "local";
+    const plan = planCallbackOnDisconnect(session, callbackMode);
+
+    const endEntry = appendTranscript(session, {
+      kind: "system",
+      speaker: "SWITCHBOARD",
+      text: `[TRUNK DISCONNECTED] Receiver hung up. Outbound callback queued from ${plan.npcName}.`,
+      meta: { callbackNpc: plan.npcId },
+    });
+    store.save(session);
+
+    emitTelemetry("transcript", { entry: endEntry });
+    emitTelemetry("call_ended", { sessionId: session.sessionId });
+    emitTelemetry("callback_ready", { callbackPlan: plan });
+    emitTelemetry("state_sync", { session });
+  });
+}
