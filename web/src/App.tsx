@@ -1,7 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { LineId } from "@shared/types";
 import { DossierDrawer } from "./components/DossierDrawer";
 import { IncomingCallModal } from "./components/IncomingCallModal";
+import { IntroBriefingModal } from "./components/IntroBriefingModal";
+import { MissionOutcomeModal } from "./components/MissionOutcomeModal";
 import { PatchBay } from "./components/PatchBay";
 import { SwitchboardDeck } from "./components/SwitchboardDeck";
 import { TopStatusBar } from "./components/TopStatusBar";
@@ -9,10 +11,17 @@ import { useSwitchboard } from "./hooks/useSwitchboard";
 
 export function App() {
   const sb = useSwitchboard();
+  const [outcomeDismissed, setOutcomeDismissed] = useState(false);
 
-  // 全局 DTMF 键盘快捷键（1-4 / 0-9 / * / #），当焦点不在输入框内时触发
+  // 每当开启全新对局或结局变化时自动恢复结局弹窗显示
+  useEffect(() => {
+    setOutcomeDismissed(false);
+  }, [sb.session?.sessionId, sb.session?.ending]);
+
+  // 全局 DTMF 键盘快捷键（0-9 / * / #），当焦点不在输入框且无引导遮罩时触发
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (sb.showIntro) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -38,7 +47,7 @@ export function App() {
             INITIALIZING STATION 9 SWITCHBOARD...
           </div>
           <p className="text-xs text-[#8f9ba8] mt-1">
-            Warming emergency vacuum tubes & checking subsea trunks
+            Warming emergency vacuum tubes &amp; checking subsea phone lines
           </p>
         </div>
       </div>
@@ -46,14 +55,33 @@ export function App() {
   }
 
   const activeNpc = sb.session.npcs[sb.session.activeLine];
+  const hasReadyCode =
+    !sb.session.ending &&
+    sb.session.clues.some(
+      (c) =>
+        (c.id === "valve_code_742" || c.id === "o0_truth_999") && c.unlocked
+    );
 
   const handleSelectLine = (lineId: LineId) => {
     if (!sb.inCall) {
-      sb.pickUp();
+      sb.pickUp({ initialLine: lineId });
       return;
     }
     sb.sendDtmf(String(lineId));
   };
+
+  const handleHearOutcomeCallback = () => {
+    setOutcomeDismissed(true);
+    void sb.triggerOutboundCallback(undefined, true);
+  };
+
+  const handlePlayAgain = () => {
+    setOutcomeDismissed(false);
+    void sb.startNewShift(false);
+  };
+
+  const showOutcomeModal =
+    Boolean(sb.session.ending) && !outcomeDismissed && !sb.incomingRing;
 
   return (
     <div className="min-h-screen max-w-[1440px] mx-auto p-3 md:p-4 flex flex-col gap-3">
@@ -61,8 +89,11 @@ export function App() {
         remainingSeconds={sb.displayRemainingSeconds}
         coreTempC={sb.session.coreTempC}
         inCall={sb.inCall}
+        activeLine={sb.session.activeLine}
         endingTitle={sb.session.endingTitle}
-        liveTrunkReady={sb.liveTrunkReady}
+        muted={sb.muted}
+        onToggleMute={sb.toggleMute}
+        onNewShift={() => void sb.startNewShift(true)}
         onPickUp={() => sb.pickUp()}
         onHangUp={sb.hangUp}
       />
@@ -73,12 +104,14 @@ export function App() {
             npcs={sb.session.npcs}
             activeLine={sb.session.activeLine}
             inCall={sb.inCall}
+            highlightLine4={hasReadyCode}
             onSelectLine={handleSelectLine}
           />
         </div>
 
         <div className="lg:col-span-6 flex flex-col">
           <SwitchboardDeck
+            session={sb.session}
             activeNpc={activeNpc}
             activeLine={sb.session.activeLine}
             inCall={sb.inCall}
@@ -88,13 +121,13 @@ export function App() {
             dtmfBuffer={sb.session.dtmfBuffer}
             transcript={sb.session.transcript}
             streamingText={sb.streamingText}
-            endingTitle={sb.session.endingTitle}
-            endingSummary={sb.session.endingSummary}
             onSendPrompt={sb.sendPrompt}
             onSendDtmf={sb.sendDtmf}
+            onDialSequence={sb.dialSequence}
             onInterrupt={sb.sendInterrupt}
             onToggleListening={sb.toggleListening}
             onPickUp={() => sb.pickUp()}
+            onOpenOutcome={() => setOutcomeDismissed(false)}
           />
         </div>
 
@@ -108,10 +141,25 @@ export function App() {
             outboundNotice={sb.outboundNotice}
             onToggleMute={sb.toggleMute}
             onTriggerCallback={sb.triggerOutboundCallback}
-            onResetShift={sb.resetShift}
+            onResetShift={() => sb.startNewShift(true)}
           />
         </div>
       </main>
+
+      {sb.showIntro && !sb.inCall && (
+        <IntroBriefingModal
+          onAnswerEmergencyCall={() => sb.pickUp({ initialLine: 1 })}
+        />
+      )}
+
+      {showOutcomeModal && (
+        <MissionOutcomeModal
+          session={sb.session}
+          onHearCallback={handleHearOutcomeCallback}
+          onPlayAgain={handlePlayAgain}
+          onClose={() => setOutcomeDismissed(true)}
+        />
+      )}
 
       {sb.incomingRing && (
         <IncomingCallModal

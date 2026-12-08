@@ -18,6 +18,7 @@ import {
 import type { EngineMutation } from "../game/engine.js";
 import { NPC_BY_ID, NPC_PROFILES } from "../game/npcs.js";
 import { streamNpcReply } from "../llm/provider.js";
+import { isExternalCallerId } from "../store/sessionStore.js";
 import type { SessionStore } from "../store/sessionStore.js";
 
 /**
@@ -207,13 +208,15 @@ export function attachConversationRelaySocket(
     const custom = msg?.customParameters || {};
     const requestedSessionId =
       custom.sessionId || msg?.sessionId || initialQuerySessionId;
-    const callerId = custom.callerId || msg?.from || "local-operator";
+    const rawCallerId = custom.callerId || msg?.from || "";
+    const callerId =
+      rawCallerId ||
+      (requestedSessionId ? `web:${requestedSessionId}` : "local-operator");
 
-    let loaded =
-      (requestedSessionId ? store.get(requestedSessionId) : undefined) ||
-      (callerId && callerId !== "local-operator"
-        ? store.getByCallerId(callerId)
-        : undefined);
+    let loaded = requestedSessionId ? store.get(requestedSessionId) : undefined;
+    if (!loaded && !requestedSessionId && isExternalCallerId(callerId)) {
+      loaded = store.getByCallerId(callerId);
+    }
 
     if (!loaded) {
       loaded = createNewSession(requestedSessionId, callerId);

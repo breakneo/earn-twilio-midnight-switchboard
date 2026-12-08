@@ -78,18 +78,25 @@ export function createSwitchboardServer(
     });
   });
 
-  // 创建或获取持久化会话
+  // 创建或获取持久化会话（按浏览器访客 sessionId 严格隔离，支持 forceNew 一键干净开新局）
   app.post("/api/session", (req, res) => {
+    const forceNew = Boolean(req.body?.forceNew);
     const requestedId =
-      typeof req.body?.sessionId === "string" ? req.body.sessionId.trim() : "";
-    const callerId =
-      typeof req.body?.callerId === "string" && req.body.callerId.trim()
-        ? req.body.callerId.trim()
-        : "local-operator";
+      !forceNew && typeof req.body?.sessionId === "string"
+        ? req.body.sessionId.trim()
+        : "";
+    const rawCallerId =
+      typeof req.body?.callerId === "string" ? req.body.callerId.trim() : "";
 
     let session = requestedId ? store.get(requestedId) : undefined;
     if (!session) {
-      session = createNewSession(requestedId || undefined, callerId);
+      session = createNewSession(
+        requestedId || undefined,
+        rawCallerId || (requestedId ? `web:${requestedId}` : undefined)
+      );
+      if (!rawCallerId) {
+        session.callerId = `web:${session.sessionId}`;
+      }
       store.save(session);
     }
     res.json({ session });

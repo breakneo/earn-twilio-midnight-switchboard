@@ -887,7 +887,25 @@ export function planCallbackOnDisconnect(
   let openingLine =
     "Operator! Don't you dare hang up on me! Bay Two pressure is redlining—get back on Line One right now!";
 
-  if (session.kaiBetrayed) {
+  if (session.ending === "RESCUE_VALVE_RESET") {
+    npcId = session.kaiBetrayed ? "elena" : "kai";
+    reason = session.kaiBetrayed
+      ? "Elena Rostova calling back furious after you bypassed her cover-up."
+      : "Kai Mercer calling back from Bay 2 as the bulkhead seals release.";
+    openingLine = session.kaiBetrayed
+      ? "You saved Bay Two and blew my whole containment window, Operator. Enjoy your little victory—boardroom lawyers will be waiting on the ice."
+      : "Operator! You actually pulled it off! Bay Two's bulkheads just opened—both techs are breathing and the core is cooling down. Thank you for trusting me!";
+  } else if (session.ending === "HIDDEN_TRUTH_AWAKENED") {
+    npcId = "elena";
+    reason = "Elena Rostova calling back in panic as O-0 broadcasts the black-box archive.";
+    openingLine =
+      "What have you done, Operator?! Every vessel in the Arctic Circle is picking up O-Zero's broadcast! You just burned down ten years of executive clearance!";
+  } else if (session.ending === "PROTOCOL_OVERRIDE_COVERUP") {
+    npcId = "kai";
+    reason = "Kai Mercer calling back from the sealed vents after Protocol 000# wiped the logs.";
+    openingLine =
+      "You ran zero-zero-zero-pound for Elena... The telemetry is gone and Bay Two is still locked. How could you let her bury us down here?!";
+  } else if (session.kaiBetrayed) {
     npcId = "kai";
     reason = "Kai Mercer calling back from sealed Vent 3-C to confront your betrayal.";
     openingLine =

@@ -53,7 +53,7 @@ export function DossierDrawer({
     }
   };
 
-  const handleDeskRing = async () => {
+  const handleTestCallback = async () => {
     setDispatching(true);
     try {
       await onTriggerCallback(undefined, true);
@@ -69,7 +69,7 @@ export function DossierDrawer({
         <div className="flex items-center justify-between border-b border-[#252e38] pb-2 mb-2.5">
           <div className="flex items-center gap-2">
             <FileText className="w-4 h-4 text-[#f5a623]" />
-            <h2 className="font-display text-xs font-bold tracking-[0.18em] text-[#e2e9f0]">
+            <h2 className="font-display text-xs font-bold tracking-[0.16em] text-[#e2e9f0]">
               CLUE DOSSIER
             </h2>
           </div>
@@ -84,7 +84,7 @@ export function DossierDrawer({
               key={clue.id}
               className={`rounded-md p-2.5 border text-xs transition ${
                 clue.unlocked
-                  ? "bg-[#13201a] border-[#39ff88]/50 text-[#dff7e8]"
+                  ? "bg-[#13201a] border-[#39ff88]/55 text-[#dff7e8]"
                   : "bg-[#0f1318] border-[#222a34] text-[#6d7a88]"
               }`}
             >
@@ -95,7 +95,9 @@ export function DossierDrawer({
                   ) : (
                     <Lock className="w-3.5 h-3.5 text-[#5b6775] shrink-0" />
                   )}
-                  {clue.unlocked ? clue.title : `CLASSIFIED · LINE ${clue.sourceLine}`}
+                  {clue.unlocked
+                    ? clue.title
+                    : `LOCKED INTEL · LINE ${clue.sourceLine}`}
                 </span>
               </div>
               {clue.unlocked ? (
@@ -103,8 +105,8 @@ export function DossierDrawer({
                   {clue.summary}
                 </p>
               ) : (
-                <p className="mt-1 text-[10px] tracking-[0.08em] text-[#55616e]">
-                  Cross-examine Line {clue.sourceLine} to verify intel.
+                <p className="mt-1 text-[10px] tracking-[0.06em] text-[#677685]">
+                  Question Line {clue.sourceLine} to uncover this clue.
                 </p>
               )}
             </div>
@@ -114,22 +116,27 @@ export function DossierDrawer({
 
       {/* 回拨触发区 */}
       <div className="border-t border-[#252e38] pt-3">
-        <div className="flex items-center justify-between mb-2">
+        <div className="flex items-center justify-between mb-1.5">
           <div className="flex items-center gap-2">
             <PhoneCall className="w-4 h-4 text-[#f5a623]" />
-            <h3 className="font-display text-xs font-bold tracking-[0.18em] text-[#e2e9f0]">
-              CALLBACK DISPATCH
+            <h3 className="font-display text-xs font-bold tracking-[0.16em] text-[#e2e9f0]">
+              INCOMING CALLBACK
             </h3>
           </div>
           <span className="text-[9px] tracking-[0.12em] text-[#8d9aa8]">
-            {liveTrunkReady ? "OUTBOUND READY" : "DESK RING"}
+            {liveTrunkReady ? "PHONE READY" : "CONSOLE READY"}
           </span>
         </div>
+
+        <p className="text-[11px] text-[#8d9cab] leading-snug mb-2.5">
+          Hang up or click below to receive a live callback from the caller you
+          provoked.
+        </p>
 
         {pendingCallback && (
           <div className="mb-2.5 rounded bg-[#1b1710] border border-[#f5a623]/40 p-2 text-[11px] text-[#f5d89f]">
             <div className="font-bold text-[#f5a623] text-[10px] tracking-[0.12em]">
-              QUEUED CALLER: {pendingCallback.npcName.toUpperCase()}
+              NEXT CALLER: {pendingCallback.npcName.toUpperCase()}
             </div>
             <p className="mt-0.5 leading-snug text-[#d6c29a]">
               {pendingCallback.reason}
@@ -138,28 +145,29 @@ export function DossierDrawer({
         )}
 
         <form onSubmit={handlePhoneDispatch} className="space-y-2">
-          <input
-            type="tel"
-            value={phoneInput}
-            onChange={(e) => setPhoneInput(e.target.value)}
-            placeholder="+14155550199 (optional real phone)"
-            className="w-full bg-[#090c0f] border border-[#2b3542] focus:border-[#f5a623] focus:outline-none rounded px-2.5 py-1.5 text-xs text-[#e8eff6] placeholder:text-[#5b6978]"
-          />
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={dispatching}
-              onClick={handleDeskRing}
-              className="py-2 px-2 rounded bg-[#212933] hover:border-[#f5a623] border border-[#364252] font-display text-[11px] font-bold tracking-[0.12em] text-[#f4f7fa] cursor-pointer transition disabled:opacity-50"
-            >
-              RING DESK NOW
-            </button>
+          <button
+            type="button"
+            disabled={dispatching}
+            onClick={handleTestCallback}
+            className="w-full py-2 px-3 rounded bg-[#212933] hover:border-[#f5a623] border border-[#3a4758] font-display text-xs font-bold tracking-[0.1em] text-[#f4f7fa] cursor-pointer transition disabled:opacity-50"
+          >
+            Test Incoming Callback
+          </button>
+
+          <div className="flex gap-1.5">
+            <input
+              type="tel"
+              value={phoneInput}
+              onChange={(e) => setPhoneInput(e.target.value)}
+              placeholder="+14155550199"
+              className="flex-1 min-w-0 bg-[#090c0f] border border-[#2b3542] focus:border-[#f5a623] focus:outline-none rounded px-2.5 py-1.5 text-xs text-[#e8eff6] placeholder:text-[#5b6978]"
+            />
             <button
               type="submit"
               disabled={dispatching || !phoneInput.trim()}
-              className="py-2 px-2 rounded bg-[#f5a623] hover:bg-[#ffba42] text-[#111418] font-display text-[11px] font-bold tracking-[0.12em] cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 rounded bg-[#f5a623] hover:bg-[#ffba42] text-[#111418] font-display text-[11px] font-bold tracking-[0.08em] cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
             >
-              CALL PHONE
+              Call My Phone
             </button>
           </div>
         </form>
@@ -186,7 +194,7 @@ export function DossierDrawer({
         >
           <span className="flex items-center gap-1.5 font-display font-semibold">
             <Settings2 className="w-3.5 h-3.5" />
-            CONSOLE CONTROLS
+            STATION SETTINGS
           </span>
           {settingsOpen ? (
             <ChevronUp className="w-4 h-4" />
@@ -198,7 +206,7 @@ export function DossierDrawer({
         {settingsOpen && (
           <div className="mt-2.5 space-y-2 bg-[#0e1217] border border-[#232c37] rounded p-2.5 text-xs">
             <div className="flex items-center justify-between">
-              <span className="text-[#9aa7b6]">Audio & Voice Output</span>
+              <span className="text-[#9aa7b6]">Voice &amp; Sound Effects</span>
               <button
                 type="button"
                 onClick={onToggleMute}
@@ -207,12 +215,12 @@ export function DossierDrawer({
                 {muted ? (
                   <>
                     <VolumeX className="w-3.5 h-3.5 text-[#ff6b63]" />
-                    MUTED
+                    Muted
                   </>
                 ) : (
                   <>
                     <Volume2 className="w-3.5 h-3.5 text-[#39ff88]" />
-                    ON
+                    Sound On
                   </>
                 )}
               </button>
@@ -221,17 +229,17 @@ export function DossierDrawer({
             <div className="flex items-center justify-between">
               <span className="text-[#9aa7b6]">Direct Dial Number</span>
               <span className="text-[#e8eff6] font-mono text-[11px]">
-                {trunkPhoneNumber || "DESK LOOPBACK"}
+                {trunkPhoneNumber || "Browser Console"}
               </span>
             </div>
 
             <button
               type="button"
               onClick={() => void onResetShift()}
-              className="w-full mt-1 flex items-center justify-center gap-1.5 py-1.5 rounded bg-[#231818] hover:bg-[#341f1f] border border-[#ff3b30]/40 text-[#ffb0aa] font-display text-[11px] font-bold tracking-[0.14em] cursor-pointer transition"
+              className="w-full mt-1 flex items-center justify-center gap-1.5 py-1.5 rounded bg-[#231818] hover:bg-[#341f1f] border border-[#ff3b30]/40 text-[#ffb0aa] font-display text-[11px] font-bold tracking-[0.12em] cursor-pointer transition"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              RESET SHIFT (23:47:00)
+              New Shift (23:47:00)
             </button>
           </div>
         )}

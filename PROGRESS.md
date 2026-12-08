@@ -24,6 +24,12 @@
   - Live CRT transcript tape, 12-key tactile DTMF keypad + keyboard shortcuts, Web Speech API mic input, SpeechSynthesis 4-voice playback, and synthesized Web Audio DTMF/click/chime/ring effects.
   - Clue Dossier, Callback Dispatch drawer, and incoming priority callback ringing modal.
 
+### M1.5 First-Time Player UX Overhaul (Completed)
+- **Strict Per-Session Isolation**: Web console sessions are isolated per browser tab (`sessionStorage` + `POST /api/session { forceNew: true }` + `web:<sessionId>` caller scoping) so fresh visitors never inherit old logs, while live PSTN callers (`From` E.164 numbers) keep cross-call memory persistence.
+- **3-Second Onboarding**: Added `IntroBriefingModal` (`MIDNIGHT SWITCHBOARD · DEC 31, 1999 · 23:47 · 13 MIN TO MELTDOWN`) with 2-sentence premise, 3-step guide, and glowing `ANSWER EMERGENCY CALL` CTA.
+- **Plain-English Controls & Zero Jargon**: Replaced obscure telecom labels with intuitive actions (`Answer Call` / `End Call`, `Click to Speak`, `Interrupt Caller`, `Send`, `PHONE LINES (Press 1–4 to Switch)`, `Test Incoming Callback`, `Call My Phone`, plus visible top-bar `Sound On` & `New Shift`).
+- **Guided Gameplay Flow**: Added live dynamic `Current Objective` banner (3-step progression), contextual `Quick Ask` interrogation chips, sequential DTMF `Dial 742# / 000# / 999#` shortcuts on Line 4, live voice waveform visualizer, caller stance tags, and `MissionOutcomeModal` with `Hear NPC Callback` and `Play Again`.
+
 ### Self-Test Commands
 - `npm test` — Vitest unit & ConversationRelay end-to-end suite.
 - `npm run build` — Server `tsc` build + Vite production bundle.
