@@ -1,10 +1,12 @@
 import crypto from "node:crypto";
 import type { AppConfig } from "../config.js";
-import { isTwilioVoiceTokenConfigured } from "../config.js";
+import { isPublicHttpsUrl, isTwilioVoiceTokenConfigured } from "../config.js";
 
 export interface VoiceTokenResult {
   mode: "twilio" | "simulator";
   configured: boolean;
+  publicTunnelReady: boolean;
+  liveVoiceReady: boolean;
   identity: string;
   token?: string;
   expiresInSeconds?: number;
@@ -20,23 +22,37 @@ function base64UrlEncode(input: Buffer | string): string {
     .replace(/\//g, "_");
 }
 
+function sanitizeIdentity(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+}
+
 /**
  * 签发符合 Twilio Voice JS SDK 标准的 Access Token JWT (HS256)。
- * 若未配置 Twilio 凭证，则优雅降级返回 simulator 模式供伴随台无缝直连。
+ * - 含 VoiceGrant: outgoingApplicationSid (TWILIO_TWIML_APP_SID) + incomingAllow: true
+ * - identity 优先使用传入值，否则绑定为 operator-<sessionId>
+ * - 未配置凭证时降级返回 simulator 模式供伴随台无缝运行
  */
 export function issueVoiceToken(
   config: AppConfig,
-  rawIdentity?: string
+  rawIdentity?: string,
+  sessionId?: string
 ): VoiceTokenResult {
+  const fallbackIdentity = sessionId
+    ? `operator-${sessionId}`
+    : `operator-${crypto.randomUUID().slice(0, 6)}`;
   const identity =
-    (rawIdentity || `operator_${crypto.randomUUID().slice(0, 6)}`)
-      .replace(/[^a-zA-Z0-9_-]/g, "")
-      .slice(0, 48) || "operator_station9";
+    sanitizeIdentity(rawIdentity || fallbackIdentity) || "operator-station9";
 
-  if (!isTwilioVoiceTokenConfigured(config)) {
+  const configured = isTwilioVoiceTokenConfigured(config);
+  const publicTunnelReady = isPublicHttpsUrl(config.publicBaseUrl);
+  const liveVoiceReady = configured && publicTunnelReady;
+
+  if (!configured) {
     return {
       mode: "simulator",
       configured: false,
+      publicTunnelReady,
+      liveVoiceReady: false,
       identity,
       phoneNumber: config.twilioPhoneNumber || undefined,
     };
@@ -80,6 +96,8 @@ export function issueVoiceToken(
   return {
     mode: "twilio",
     configured: true,
+    publicTunnelReady,
+    liveVoiceReady,
     identity,
     token,
     expiresInSeconds: ttlSec,

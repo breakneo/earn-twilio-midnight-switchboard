@@ -6,10 +6,14 @@ import type {
   TelemetryEvent,
 } from "../../shared/types.js";
 import type { AppConfig } from "../config.js";
-import { isTwilioOutboundConfigured } from "../config.js";
+import {
+  isTwilioClientOutboundConfigured,
+  isTwilioOutboundConfigured,
+} from "../config.js";
 import {
   analyzeOperatorPrompt,
   appendTranscript,
+  applyLlmStateDelta,
   createNewSession,
   handleDtmfSequence,
   handleInterrupt,
@@ -127,10 +131,11 @@ export function attachConversationRelaySocket(
 
   const sendRelayLanguageAndVoiceConfig = (targetSession: SessionState): void => {
     const activeNpc = targetSession.npcs[targetSession.activeLine];
-    // 标准 Twilio ConversationRelay 动态语言配置消息
+    const profile = NPC_PROFILES[targetSession.activeLine];
+    // 标准 Twilio ConversationRelay 动态语言与声线切换消息
     sendJson(ws, {
       type: "language",
-      ttsLanguage: "en-US",
+      ttsLanguage: profile.ttsLanguage,
       transcriptionLanguage: "en-US",
     });
     // 伴随台/增强遥测同步当前声线与打断模式
@@ -139,6 +144,7 @@ export function attachConversationRelaySocket(
       relayConfig: {
         lineId: activeNpc.lineId,
         voiceId: activeNpc.voiceId,
+        ttsLanguage: profile.ttsLanguage,
         interruptible: activeNpc.interruptible,
       },
     });
@@ -150,6 +156,7 @@ export function attachConversationRelaySocket(
     generation: number
   ): Promise<void> => {
     const activeNpc = targetSession.npcs[targetSession.activeLine];
+    const profile = NPC_PROFILES[targetSession.activeLine];
     const allowVoiceInterrupt = activeNpc.interruptible !== "dtmf";
 
     const words = text.split(/(\s+)/);
@@ -162,6 +169,7 @@ export function attachConversationRelaySocket(
       sendJson(ws, {
         type: "text",
         token,
+        lang: profile.ttsLanguage,
         last: false,
         interruptible: allowVoiceInterrupt,
       });
@@ -178,6 +186,7 @@ export function attachConversationRelaySocket(
     sendJson(ws, {
       type: "text",
       token: "",
+      lang: profile.ttsLanguage,
       last: true,
       interruptible: allowVoiceInterrupt,
     });
@@ -342,10 +351,10 @@ export function attachConversationRelaySocket(
 
       if (mutation.shouldCallLlm) {
         const activeNpc = current.npcs[current.activeLine];
+        const profile = NPC_PROFILES[current.activeLine];
         const allowVoiceInterrupt = activeNpc.interruptible !== "dtmf";
-        let fullReply = "";
 
-        fullReply = await streamNpcReply({
+        const reply = await streamNpcReply({
           config,
           session: current,
           lineId: current.activeLine,
@@ -355,6 +364,7 @@ export function attachConversationRelaySocket(
             sendJson(ws, {
               type: "text",
               token,
+              lang: profile.ttsLanguage,
               last: false,
               interruptible: allowVoiceInterrupt,
             });
@@ -371,6 +381,7 @@ export function attachConversationRelaySocket(
           sendJson(ws, {
             type: "text",
             token: "",
+            lang: profile.ttsLanguage,
             last: true,
             interruptible: allowVoiceInterrupt,
           });
@@ -381,18 +392,34 @@ export function attachConversationRelaySocket(
             last: true,
           });
 
-          const npcEntry = appendTranscript(current, {
-            kind: "npc",
-            lineId: activeNpc.lineId,
-            npcId: activeNpc.npcId,
-            speaker: activeNpc.name,
-            text: fullReply,
-            meta: {
-              voiceId: activeNpc.voiceId,
-              interruptible: activeNpc.interruptible,
-            },
-          });
-          emitTelemetry("transcript", { entry: npcEntry });
+          if (reply.text) {
+            const npcEntry = appendTranscript(current, {
+              kind: "npc",
+              lineId: activeNpc.lineId,
+              npcId: activeNpc.npcId,
+              speaker: activeNpc.name,
+              text: reply.text,
+              meta: {
+                voiceId: activeNpc.voiceId,
+                interruptible: activeNpc.interruptible,
+                provider: reply.provider,
+                latencyMs: reply.latencyMs,
+              },
+            });
+            emitTelemetry("transcript", { entry: npcEntry });
+          }
+
+          if (reply.stateDelta) {
+            const deltaMutation = applyLlmStateDelta(
+              current,
+              activeNpc.lineId,
+              reply.stateDelta
+            );
+            broadcastMutationEvents(deltaMutation);
+            if (deltaMutation.switchedLine || deltaMutation.interruptibleChanged) {
+              sendRelayLanguageAndVoiceConfig(current);
+            }
+          }
         }
       }
 
@@ -415,7 +442,11 @@ export function attachConversationRelaySocket(
   ws.on("close", () => {
     if (!session) return;
     activeTurnGeneration += 1;
-    const callbackMode = isTwilioOutboundConfigured(config) ? "twilio" : "local";
+    const callbackMode =
+      isTwilioOutboundConfigured(config) ||
+      isTwilioClientOutboundConfigured(config)
+        ? "twilio"
+        : "local";
     const plan = planCallbackOnDisconnect(session, callbackMode);
 
     const endEntry = appendTranscript(session, {

@@ -6,10 +6,13 @@ import { WebSocketServer } from "ws";
 import type { LineId, NpcId } from "../shared/types.js";
 import type { AppConfig } from "./config.js";
 import {
+  isPublicHttpsUrl,
+  isTwilioClientOutboundConfigured,
   isTwilioOutboundConfigured,
   isTwilioVoiceTokenConfigured,
   loadConfig,
   resolveActiveLlmMode,
+  resolveLlmChain,
 } from "./config.js";
 import { createNewSession } from "./game/engine.js";
 import { SessionStore } from "./store/sessionStore.js";
@@ -21,6 +24,7 @@ import {
   executeOutboundCallback,
   OutboundRateLimiter,
 } from "./twilio/outbound.js";
+import { createTwilioSignatureMiddleware } from "./twilio/signature.js";
 import { buildOutboundTwiml, buildVoiceTwiml } from "./twilio/twiml.js";
 import { issueVoiceToken } from "./twilio/voiceToken.js";
 
@@ -65,15 +69,30 @@ export function createSwitchboardServer(
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: false }));
 
-  // 健康检查与能力状态（不泄漏任何密钥）
+  // 健康检查与能力状态（严格脱敏，绝不泄漏任何 Key/Token）
   app.get("/api/health", (_req, res) => {
+    const voiceSdkReady = isTwilioVoiceTokenConfigured(config);
+    const publicTunnelReady = isPublicHttpsUrl(config.publicBaseUrl);
+    const pstnNumberReady = isTwilioOutboundConfigured(config);
+    const clientOutboundReady = isTwilioClientOutboundConfigured(config);
+
     res.json({
       status: "ok",
       station: "Station 9",
       llmMode: resolveActiveLlmMode(config),
-      twilioVoiceConfigured: isTwilioVoiceTokenConfigured(config),
-      twilioOutboundConfigured: isTwilioOutboundConfigured(config),
+      llmChain: resolveLlmChain(config),
+      twilioVoiceConfigured: voiceSdkReady,
+      twilioOutboundConfigured: pstnNumberReady,
       twilioPhoneNumber: config.twilioPhoneNumber || null,
+      twilioReady: {
+        voiceSdkReady,
+        voiceSdkLiveReady: voiceSdkReady && publicTunnelReady,
+        pstnNumberReady,
+        clientOutboundReady,
+        publicTunnelReady,
+        signatureValidationEnabled: config.twilioValidateSignature,
+        conversationRelayPath: "/ws/conversation-relay",
+      },
       sessionsTracked: store.list().length,
     });
   });
@@ -129,15 +148,21 @@ export function createSwitchboardServer(
   app.post("/api/voice-token", (req, res) => {
     const identity =
       typeof req.body?.identity === "string" ? req.body.identity : undefined;
-    const result = issueVoiceToken(config, identity);
+    const sessionId =
+      typeof req.body?.sessionId === "string" ? req.body.sessionId : undefined;
+    const result = issueVoiceToken(config, identity, sessionId);
     res.json(result);
   });
 
-  // 主动回拨触发接口（带 E.164 校验 + 频率限制 + 可选白名单）
+  // 主动回拨触发接口（支持 client:operator-<sessionId> 零漫游费软电话回拨 + E.164 手机号外呼）
   app.post("/api/outbound-call", async (req, res) => {
     const sessionId =
       typeof req.body?.sessionId === "string" ? req.body.sessionId.trim() : "";
     const to = typeof req.body?.to === "string" ? req.body.to.trim() : undefined;
+    const clientIdentity =
+      typeof req.body?.clientIdentity === "string"
+        ? req.body.clientIdentity.trim()
+        : undefined;
     const npcId =
       typeof req.body?.npcId === "string"
         ? (req.body.npcId.trim() as NpcId)
@@ -161,6 +186,7 @@ export function createSwitchboardServer(
       {
         session,
         to,
+        clientIdentity,
         npcId,
         ipKey,
         triggerLocalOnly,
@@ -187,6 +213,8 @@ export function createSwitchboardServer(
     res.status(outcome.status).json(outcome);
   });
 
+  const verifyTwilioSignature = createTwilioSignatureMiddleware(config);
+
   // Twilio 呼入语音 Webhook：返回标准 ConversationRelay TwiML
   const handleVoiceTwiml = (req: express.Request, res: express.Response) => {
     const sessionId =
@@ -194,6 +222,7 @@ export function createSwitchboardServer(
       (req.body?.sessionId as string) ||
       undefined;
     const callerId =
+      (req.body?.callerId as string) ||
       (req.body?.From as string) ||
       (req.query.callerId as string) ||
       undefined;
@@ -213,8 +242,8 @@ export function createSwitchboardServer(
     res.type("text/xml").send(xml);
   };
 
-  app.post("/twiml/voice", handleVoiceTwiml);
-  app.get("/twiml/voice", handleVoiceTwiml);
+  app.post("/twiml/voice", verifyTwilioSignature, handleVoiceTwiml);
+  app.get("/twiml/voice", verifyTwilioSignature, handleVoiceTwiml);
 
   // Twilio 主动回拨 Webhook：直接以追责 NPC 声线与开场白接通
   const handleOutboundTwiml = (req: express.Request, res: express.Response) => {
@@ -243,8 +272,8 @@ export function createSwitchboardServer(
     res.type("text/xml").send(xml);
   };
 
-  app.post("/twiml/outbound", handleOutboundTwiml);
-  app.get("/twiml/outbound", handleOutboundTwiml);
+  app.post("/twiml/outbound", verifyTwilioSignature, handleOutboundTwiml);
+  app.get("/twiml/outbound", verifyTwilioSignature, handleOutboundTwiml);
 
   // 托管前端生产构建产物（dist/web）
   const staticDir =

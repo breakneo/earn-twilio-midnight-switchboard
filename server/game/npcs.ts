@@ -19,6 +19,11 @@ export const NPC_PROFILES: Record<LineId, NpcProfile> = {
     location: "Reactor Deck B",
     extension: "EXT 101",
     voiceId: "en-US-Journey-D",
+    ttsLanguage: "en-US",
+    relayVoices: {
+      google: "en-US-Journey-D",
+      elevenlabs: "pNInz6obpgDQGcFmaJgB-flash_v2_5-1.08_0.8_0.7",
+    },
     browserVoice: {
       rate: 1.12,
       pitch: 0.78,
@@ -43,6 +48,11 @@ export const NPC_PROFILES: Record<LineId, NpcProfile> = {
     location: "Executive Comms Vault",
     extension: "EXT 204",
     voiceId: "en-US-Journey-F",
+    ttsLanguage: "en-AU",
+    relayVoices: {
+      google: "en-AU-Neural2-C",
+      elevenlabs: "EXAVITQu4vr4xnSDxMaL-flash_v2_5-1.0_0.9_0.8",
+    },
     browserVoice: {
       rate: 1.0,
       pitch: 1.05,
@@ -67,6 +77,11 @@ export const NPC_PROFILES: Record<LineId, NpcProfile> = {
     location: "Maintenance Vent 3-C",
     extension: "EXT 309",
     voiceId: "en-US-Neural2-J",
+    ttsLanguage: "en-IN",
+    relayVoices: {
+      google: "en-IN-Neural2-B",
+      elevenlabs: "TX3LPaxmHKxFdv7VOQHJ-flash_v2_5-1.15_0.75_0.7",
+    },
     browserVoice: {
       rate: 1.18,
       pitch: 1.16,
@@ -91,6 +106,11 @@ export const NPC_PROFILES: Record<LineId, NpcProfile> = {
     location: "Sub-Level 4 Cold Vault",
     extension: "EXT 000",
     voiceId: "en-GB-Neural2-D",
+    ttsLanguage: "en-GB",
+    relayVoices: {
+      google: "en-GB-Neural2-D",
+      elevenlabs: "JBFqnCBsd6RMkjVDRZzb-flash_v2_5-0.9_0.95_0.85",
+    },
     browserVoice: {
       rate: 0.9,
       pitch: 0.65,

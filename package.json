@@ -6,16 +6,20 @@
   "description": "Midnight Switchboard — Voice-First Crisis Switchboard Game powered by Twilio ConversationRelay",
   "scripts": {
     "dev": "concurrently -n server,web -c amber,green \"npm run dev:server\" \"npm run dev:web\"",
+    "dev:live": "bash scripts/start-with-keychain.sh npm run dev",
     "dev:server": "tsx watch server/index.ts",
     "dev:web": "vite",
     "build": "npm run build:server && npm run build:web",
     "build:server": "tsc -p tsconfig.server.json",
     "build:web": "vite build",
     "start": "node dist/server/server/index.js",
+    "start:live": "bash scripts/start-with-keychain.sh npm start",
+    "twilio:sync-webhooks": "bash scripts/start-with-keychain.sh node scripts/sync-twilio-webhooks.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@twilio/voice-sdk": "^2.19.2",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "ws": "^8.18.1"

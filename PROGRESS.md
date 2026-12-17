@@ -19,7 +19,7 @@
   - Atomic JSON `SessionStore` (`server/store/sessionStore.ts`) preserving cross-call memory and queued NPC callbacks.
 - **Retro Station 9 Web Companion Console (`web/`)**
   - Industrial brushed-metal + CRT console UI (strictly in-universe copy, zero fourth-wall breaks).
-  - Top Y2K countdown bar (`23:47:00`), core temperature gauge, and `PICK UP / HANG UP` handset toggle.
+  - Top Y2K countdown bar (`23:47:00`), core temperature gauge, and `Answer Call / End Call` handset toggle.
   - 4-line Patch Bay with live Trust/Panic meters, `URGENT` flashing alerts, and `VOICE LOCKED · PRESS #` indicator.
   - Live CRT transcript tape, 12-key tactile DTMF keypad + keyboard shortcuts, Web Speech API mic input, SpeechSynthesis 4-voice playback, and synthesized Web Audio DTMF/click/chime/ring effects.
   - Clue Dossier, Callback Dispatch drawer, and incoming priority callback ringing modal.
@@ -30,14 +30,45 @@
 - **Plain-English Controls & Zero Jargon**: Replaced obscure telecom labels with intuitive actions (`Answer Call` / `End Call`, `Click to Speak`, `Interrupt Caller`, `Send`, `PHONE LINES (Press 1–4 to Switch)`, `Test Incoming Callback`, `Call My Phone`, plus visible top-bar `Sound On` & `New Shift`).
 - **Guided Gameplay Flow**: Added live dynamic `Current Objective` banner (3-step progression), contextual `Quick Ask` interrogation chips, sequential DTMF `Dial 742# / 000# / 999#` shortcuts on Line 4, live voice waveform visualizer, caller stance tags, and `MissionOutcomeModal` with `Hear NPC Callback` and `Play Again`.
 
-### Self-Test Commands
-- `npm test` — Vitest unit & ConversationRelay end-to-end suite.
-- `npm run build` — Server `tsc` build + Vite production bundle.
-- Production smoke test — Launch `dist/server/server/index.js`, verify `GET /`, `GET /api/health`, `POST /twiml/voice`, and live WebSocket `setup -> prompt -> dtmf(2) -> interrupt -> dtmf(742#) -> disconnect -> persisted callback`.
-
 ---
 
-## M2: Live Twilio Validation & Submission Package (Pending)
-- [ ] Apply Twilio `$25` Hackathon Promo Code and populate `.env` (`TWILIO_*`, `GEMINI_API_KEY`, `PUBLIC_BASE_URL`).
-- [ ] Run live PSTN phone call + real outbound callback test over HTTPS tunnel (`ngrok` / deployed URL).
-- [ ] Tune Twilio ConversationRelay TTS voice profiles on live calls and record 3-minute English Demo video for Devpost submission.
+## M2: Live Twilio Voice SDK + Multi-Tier Free LLM Integration Base (Completed)
+
+### Delivered
+- **Zero-Plaintext macOS Keychain Runtime Bootstrap & Webhook Sync (`scripts/`, `server/config.ts`)**
+  - Added `scripts/start-with-keychain.sh` (`npm run start:live` / `npm run dev:live`) to dynamically load Twilio and free-tier LLM credentials from macOS Keychain into process env at runtime (missing items silently skipped, `.env` and explicit shell env take precedence, zero secrets printed).
+  - Added `scripts/sync-twilio-webhooks.mjs` (`npm run twilio:sync-webhooks`, supports `--dry-run`) to sync TwiML App `VoiceUrl` (and optional PSTN `TWILIO_PHONE_NUMBER` inbound `VoiceUrl`) when an explicit public HTTPS `PUBLIC_BASE_URL` is supplied.
+  - Extended `server/config.ts` and `.env.example` with `GROQ_API_KEY`, `GROQ_BASE_URL`, `GROQ_MODEL`, `OPENAI_BASE_URL`, and `TWILIO_VALIDATE_SIGNATURE`.
+  - Upgraded `GET /api/health` with sanitized `llmChain` and `twilioReady` capability reporting (`voiceSdkReady`, `voiceSdkLiveReady`, `pstnNumberReady`, `clientOutboundReady`, `publicTunnelReady`, `signatureValidationEnabled`, `conversationRelayPath`).
+- **High-Speed Multi-Tier Failover LLM Engine (`server/llm/provider.ts`, `server/game/engine.ts`)**
+  - Tuned Google Gemini (`gemini-2.5-flash` with `thinkingConfig: { thinkingBudget: 0 }`) for ultra-low TTFT, 1–3 punchy spoken sentences, zero Markdown/stage-direction artifacts, and zero-latency streaming separation of optional `[[STATE:{...}]]` structured deltas (`trustDelta`, `panicDelta`, `revealClue`, `switchLine`, `calmAccepted`).
+  - Added Groq OpenAI-compatible fast failover (`qwen/qwen3.8-27b` default + automatic 404 model fallback if a retired model ID such as `llama-3.3-70b-versatile` is configured) when Gemini hits HTTP 429, error, or >4.5s first-token timeout, followed by the deterministic local scripted engine so play never stalls or throws stack traces.
+  - Added `applyLlmStateDelta` in `server/game/engine.ts` enforcing narrative guardrails (e.g., Kai never reveals `742#` if betrayed).
+- **Real `@twilio/voice-sdk` Browser Softphone & Dual-Mode Switchboard (`web/`, `server/twilio/`)**
+  - Installed official `@twilio/voice-sdk` (`2.19.2`, code-split cleanly by Vite) and wired `useSwitchboard.ts` to initialize and register a real `Device` whenever `/api/voice-token` returns a live Twilio JWT with a public HTTPS tunnel (`device.connect`, `call.sendDigits`, `device.on("incoming")` callback pickup, and automatic token refresh), while preserving seamless local desk fallback on `http://localhost`.
+  - Upgraded `server/twilio/voiceToken.ts` (`VoiceGrant` with `incoming.allow: true`, `outgoing.application_sid`, `operator-<sessionId>` identity, `liveVoiceReady` flag) and `server/twilio/outbound.ts` to support zero-roaming-fee browser softphone callbacks (`client:operator-<sessionId>`) even before a PSTN number is attached, alongside E.164 PSTN callbacks with allowlist and sliding-window rate limits.
+  - Upgraded `web/src/audio/switchboardAudio.ts` 4-character browser voice selection to prioritize natural English voices, blacklist harsh/novelty voices, and assign distinct voices per line.
+- **ConversationRelay 4-Voice Protocol & `X-Twilio-Signature` Security (`server/twilio/twiml.ts`, `conversationRelay.ts`, `signature.ts`)**
+  - Added 4 distinct `<Language>` voice profiles (`en-US`, `en-AU`, `en-IN`, `en-GB`) supporting both `Google` and `ElevenLabs` TTS providers, paired with per-line `{ type: "language", ttsLanguage }` and per-token `lang` WebSocket frames for mid-call voice switching without disconnecting.
+  - Added timing-safe HMAC-SHA1 `X-Twilio-Signature` verification (`server/twilio/signature.ts`), opt-in via `TWILIO_VALIDATE_SIGNATURE=true` for public webhooks.
+
+### M2 Verification Evidence (All Exit Code `0`)
+- **Typecheck, Unit/E2E Tests & Production Build**:
+  - `npx tsc --noEmit` — passed (`0` errors).
+  - `npm test` — 7 test files, 24 tests passed (`gameEngine`, `twiml`, `outboundAndToken`, `sessionIsolation`, `conversationRelay.e2e`, `llmFallback`, `twilioSecurityAndM2`).
+  - `npm run build` — server `tsc` + Vite bundle built cleanly (`twilio` SDK code-split into dedicated chunk).
+- **Live Free-Tier LLM Benchmarks (Keychain-loaded, zero plaintext logs)**:
+  - **Gemini `gemini-2.5-flash`**: `firstTokenMs: 1753ms`, `latencyMs: 2551ms`, 0 Markdown symbols, natural spoken dialogue + structured `stateDelta` parsed cleanly.
+  - **Gemini 429 -> Groq Failover**: Groq retired `llama-3.3-70b-versatile` (HTTP 404); auto-fallback & default `qwen/qwen3.8-27b` responded in `firstTokenMs: 1427ms`, `latencyMs: 2006ms` (direct single-turn 383ms), 0 Markdown symbols, seamless zero-error switchover.
+- **Live Twilio REST API Read-Only Check (0 Cost)**:
+  - `GET /2010-04-01/Accounts/{SID}.json` -> HTTP `200` (`status: active`, `type: Full`).
+  - `GET /2010-04-01/Accounts/{SID}/Applications/{AppSid}.json` -> HTTP `200` (`friendly_name: "Midnight Switchboard"`).
+  - HS256 `VoiceGrant` JWT header (`cty: twilio-fpa;v=1`), payload (`incoming.allow: true`, `outgoing.application_sid` matched), and HMAC-SHA256 signature verified.
+  - `sync-twilio-webhooks.mjs --dry-run` verified read-only against live TwiML App.
+- **Production Server + Muted Headless Browser Verification**:
+  - Verified `GET /`, `GET /api/health` (zero leaked secrets), `POST /api/voice-token`, `POST /twiml/voice`, and full `WS /ws/conversation-relay` flow (`setup -> prompt [live Gemini] -> dtmf(2) [en-AU voice switch] -> interrupt -> dtmf(742#) -> disconnect -> persisted kai callback`).
+  - Verified built UI in muted headless Chromium (`--mute-audio` + silenced `speechSynthesis`): intro modal rendered, `ANSWER EMERGENCY CALL` connected, Line 2 patched cleanly, 0 console/page errors, 0 fourth-wall banned terms (`AI`/`LLM`/`WebSocket`/`Mock`/`Simulator`).
+
+### Remaining (M2.5 / Submission)
+- [ ] Once Trust Hub individual verification clears and US virtual number is added to Keychain (`trinity.twilio-hackathon.phone-number`), run `PUBLIC_BASE_URL=https://<tunnel> npm run twilio:sync-webhooks` to bind PSTN + TwiML App in 10 seconds.
+- [ ] Run end-to-end live phone call + browser WebRTC callback test over HTTPS tunnel and record 3-minute English Demo video for Devpost submission.

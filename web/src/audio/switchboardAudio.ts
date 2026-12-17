@@ -18,23 +18,78 @@ const DTMF_FREQS: Record<string, [number, number]> = {
   "#": [941, 1477],
 };
 
-const LINE_VOICE_TUNING: Record<
+/**
+ * 过滤 macOS/浏览器中刺耳的恶搞/机械变声器声线，保证 4 位角色听感自然清晰
+ */
+const HARSH_VOICE_DENYLIST =
+  /zarvox|trinoids|bells|boing|bubbles|cellos|bad news|good news|organ|whisper|albert|fred|jester|wobble|ralph|junior|kathy|superstar|bahh|deranged|hysterical|princess/i;
+
+const LINE_VOICE_PROFILES: Record<
   LineId,
-  { rate: number; pitch: number; preferredGender: "male" | "female" | "neutral" }
+  {
+    rate: number;
+    pitch: number;
+    lang: string;
+    preferredPatterns: RegExp[];
+  }
 > = {
-  1: { rate: 1.1, pitch: 0.78, preferredGender: "male" },
-  2: { rate: 1.0, pitch: 1.08, preferredGender: "female" },
-  3: { rate: 1.16, pitch: 1.18, preferredGender: "male" },
-  4: { rate: 0.9, pitch: 0.62, preferredGender: "neutral" },
+  // Line 1: Dr. Marcus Vance — 焦躁沉稳的资深男性总工
+  1: {
+    rate: 1.08,
+    pitch: 0.86,
+    lang: "en-US",
+    preferredPatterns: [
+      /evan|aaron|alex|arthur|daniel|oliver/i,
+      /microsoft (guy|andrew|davis|christopher)/i,
+      /google uk english male/i,
+      /male|david|mark|tom/i,
+    ],
+  },
+  // Line 2: Elena Rostova — 冷静锐利的企业危机公关总监（女声）
+  2: {
+    rate: 0.99,
+    pitch: 1.04,
+    lang: "en-US",
+    preferredPatterns: [
+      /samantha|ava|zoe|serena|victoria|karen|moira|tessa/i,
+      /microsoft (aria|jenny|sonia|libby|zira)/i,
+      /google uk english female|google us english/i,
+      /female|kate|fiona|allison/i,
+    ],
+  },
+  // Line 3: Kai Mercer — 藏身通风管的急促年轻实习生
+  3: {
+    rate: 1.14,
+    pitch: 1.12,
+    lang: "en-US",
+    preferredPatterns: [
+      /nathan|tom|lee|gordon|rishi|nicky/i,
+      /microsoft (ryan|eric|tony|roger)/i,
+      /aaron|alex|daniel/i,
+    ],
+  },
+  // Line 4: O-0 Core — 冰冷克制的 1989 复古主机（低沉英音，拒绝刺耳失真音）
+  4: {
+    rate: 0.9,
+    pitch: 0.72,
+    lang: "en-GB",
+    preferredPatterns: [
+      /google uk english male|oliver|malcolm|daniel|arthur/i,
+      /microsoft (steffan|george|ryan|guy)/i,
+      /en-gb/i,
+    ],
+  },
 };
 
 /**
- * 纯 Web Audio API 复古总机音效合成器 + 4 角色语音播报器（零外部音频素材）
+ * 纯 Web Audio API 复古总机音效合成器 + 4 角色自然英文语音播报器（零外部音频素材）
  */
 class SwitchboardAudioEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
   private ringInterval: number | null = null;
+  private cachedVoices: SpeechSynthesisVoice[] = [];
+  private voicesListenerAttached = false;
 
   private ensureContext(): AudioContext | null {
     if (this.muted || typeof window === "undefined") return null;
@@ -50,6 +105,74 @@ class SwitchboardAudioEngine {
       void this.ctx.resume();
     }
     return this.ctx;
+  }
+
+  private getNaturalEnglishVoices(): SpeechSynthesisVoice[] {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return [];
+    }
+    if (!this.voicesListenerAttached) {
+      this.voicesListenerAttached = true;
+      window.speechSynthesis.addEventListener?.("voiceschanged", () => {
+        this.cachedVoices = window.speechSynthesis.getVoices();
+      });
+    }
+    const raw = window.speechSynthesis.getVoices();
+    if (raw.length > 0) {
+      this.cachedVoices = raw;
+    }
+
+    const english = this.cachedVoices.filter(
+      (v) =>
+        v.lang.toLowerCase().startsWith("en") && !HARSH_VOICE_DENYLIST.test(v.name)
+    );
+
+    // 优先将 Enhanced / Premium / Natural / Google / Microsoft 优质声线排前
+    return english.sort((a, b) => {
+      const score = (v: SpeechSynthesisVoice): number => {
+        let s = 0;
+        if (/premium|enhanced|natural|neural/i.test(v.name)) s += 40;
+        if (/google|microsoft|apple/i.test(v.name)) s += 20;
+        if (/en-us|en-gb|en-au/i.test(v.lang)) s += 10;
+        if (!v.localService) s += 5;
+        return s;
+      };
+      return score(b) - score(a);
+    });
+  }
+
+  private pickVoiceForLine(lineId: LineId): SpeechSynthesisVoice | null {
+    const voices = this.getNaturalEnglishVoices();
+    if (voices.length === 0) return null;
+
+    // 逐线路分配尽量互不重复的高质量自然英文声线
+    const assigned = new Map<LineId, SpeechSynthesisVoice>();
+    const usedNames = new Set<string>();
+
+    for (const id of [1, 2, 3, 4] as LineId[]) {
+      const profile = LINE_VOICE_PROFILES[id];
+      let chosen: SpeechSynthesisVoice | undefined;
+
+      for (const pattern of profile.preferredPatterns) {
+        chosen = voices.find(
+          (v) =>
+            !usedNames.has(v.name) &&
+            (pattern.test(v.name) || pattern.test(v.lang))
+        );
+        if (chosen) break;
+      }
+
+      if (!chosen) {
+        chosen = voices.find((v) => !usedNames.has(v.name)) || voices[(id - 1) % voices.length];
+      }
+
+      if (chosen) {
+        assigned.set(id, chosen);
+        usedNames.add(chosen.name);
+      }
+    }
+
+    return assigned.get(lineId) || voices[0] || null;
   }
 
   setMuted(muted: boolean): void {
@@ -201,41 +324,28 @@ class SwitchboardAudioEngine {
   }
 
   /**
-   * 浏览器本地 SpeechSynthesis 按 4 位 NPC 不同音调/语速朗读
+   * 浏览器本地 SpeechSynthesis 按 4 位 NPC 不同高质量自然英文声线朗读
    */
   speakAsLine(lineId: LineId, text: string, onEnd?: () => void): void {
-    if (this.muted || typeof window === "undefined" || !("speechSynthesis" in window)) {
+    if (
+      this.muted ||
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window)
+    ) {
       onEnd?.();
       return;
     }
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
-      const tuning = LINE_VOICE_TUNING[lineId];
-      utter.lang = "en-US";
-      utter.rate = tuning.rate;
-      utter.pitch = tuning.pitch;
+      const profile = LINE_VOICE_PROFILES[lineId];
+      const chosenVoice = this.pickVoiceForLine(lineId);
 
-      const voices = window.speechSynthesis.getVoices().filter((v) =>
-        v.lang.toLowerCase().startsWith("en")
-      );
-      if (voices.length > 0) {
-        if (tuning.preferredGender === "female") {
-          const female = voices.find((v) =>
-            /samantha|victoria|karen|moira|zira|google us english/i.test(v.name)
-          );
-          if (female) utter.voice = female;
-        } else if (tuning.preferredGender === "male") {
-          const male = voices.find((v) =>
-            /daniel|alex|fred|aaron|david|arthur/i.test(v.name)
-          );
-          if (male) utter.voice = male;
-        } else {
-          const robotic = voices.find((v) =>
-            /daniel|albert|zarvox|trinoids|google uk/i.test(v.name)
-          );
-          if (robotic) utter.voice = robotic;
-        }
+      utter.lang = chosenVoice?.lang || profile.lang;
+      utter.rate = profile.rate;
+      utter.pitch = profile.pitch;
+      if (chosenVoice) {
+        utter.voice = chosenVoice;
       }
 
       utter.onend = () => onEnd?.();

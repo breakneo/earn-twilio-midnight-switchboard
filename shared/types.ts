@@ -26,8 +26,15 @@ export interface NpcProfile {
   role: string;
   location: string;
   extension: string;
-  /** Twilio ConversationRelay 推荐声线 ID */
+  /** Twilio ConversationRelay 推荐声线 ID (Google TTS 默认) */
   voiceId: string;
+  /** Twilio ConversationRelay 多线动态切声对应的英文区域语言码 */
+  ttsLanguage: string;
+  /** 不同 TTS Provider 下的高辨识度声线映射（支持 Google / ElevenLabs） */
+  relayVoices: {
+    google: string;
+    elevenlabs: string;
+  };
   /** 本地浏览器语音合成音调/语速配置 */
   browserVoice: {
     rate: number;

@@ -873,6 +873,73 @@ export function analyzeOperatorPrompt(
   return mutation;
 }
 
+export interface StructuredLlmDeltaInput {
+  trustDelta?: number;
+  panicDelta?: number;
+  revealClue?: ClueId | null;
+  switchLine?: LineId | null;
+  calmAccepted?: boolean;
+}
+
+/**
+ * 将 LLM 输出的结构化状态增量安全合并回状态机（含跨线剧情护栏与幅度限幅）
+ */
+export function applyLlmStateDelta(
+  session: SessionState,
+  lineId: LineId,
+  delta: StructuredLlmDeltaInput | undefined
+): EngineMutation {
+  const mutation: EngineMutation = { events: [] };
+  if (!delta || session.ending) return mutation;
+
+  const trustDelta =
+    typeof delta.trustDelta === "number"
+      ? Math.max(-12, Math.min(12, Math.round(delta.trustDelta)))
+      : 0;
+  let panicDelta =
+    typeof delta.panicDelta === "number"
+      ? Math.max(-15, Math.min(15, Math.round(delta.panicDelta)))
+      : 0;
+
+  if (delta.calmAccepted && lineId === 1) {
+    panicDelta = Math.min(panicDelta, -14);
+  }
+
+  if (trustDelta !== 0 || panicDelta !== 0) {
+    applyNpcDelta(session, lineId, { trustDelta, panicDelta }, mutation);
+  }
+
+  if (delta.revealClue) {
+    if (delta.revealClue === "bay2_trapped") {
+      session.vanceBay2Admitted = true;
+      unlockClue(session, "bay2_trapped", mutation);
+    } else if (delta.revealClue === "elena_log_purge") {
+      session.elenaExposed = true;
+      unlockClue(session, "elena_log_purge", mutation);
+    } else if (
+      delta.revealClue === "valve_code_742" &&
+      !session.kaiBetrayed &&
+      session.npcs[3].trust >= 55
+    ) {
+      session.valveCodeRevealed = true;
+      unlockClue(session, "valve_code_742", mutation);
+      markUrgent(session, 4, "O-0 ready for manual valve directive 742#", mutation);
+    } else if (delta.revealClue === "o0_truth_999") {
+      unlockClue(session, "o0_truth_999", mutation);
+    }
+  }
+
+  if (
+    delta.switchLine &&
+    [1, 2, 3, 4].includes(delta.switchLine) &&
+    delta.switchLine !== session.activeLine
+  ) {
+    switchLine(session, delta.switchLine, "voice", mutation);
+  }
+
+  return mutation;
+}
+
 /**
  * 挂断通话后根据局内关系与背叛状态，生成最戏剧化的 NPC 主动回拨任务
  */

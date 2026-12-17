@@ -1,8 +1,25 @@
-import type { LineId, SessionState } from "../../shared/types.js";
-import type { AppConfig } from "../config.js";
-import { resolveActiveLlmMode } from "../config.js";
+import type { ClueId, LineId, SessionState } from "../../shared/types.js";
+import type { AppConfig, LlmProviderName } from "../config.js";
+import { resolveLlmChain } from "../config.js";
 import { formatStationClock } from "../game/engine.js";
 import { NPC_PROFILES } from "../game/npcs.js";
+
+const VALID_CLUE_IDS = new Set<ClueId>([
+  "bay2_trapped",
+  "elena_log_purge",
+  "valve_code_742",
+  "o0_truth_999",
+]);
+
+const STATE_MARKER = "[[STATE:";
+
+export interface LlmStateDelta {
+  trustDelta?: number;
+  panicDelta?: number;
+  revealClue?: ClueId | null;
+  switchLine?: LineId | null;
+  calmAccepted?: boolean;
+}
 
 export interface StreamReplyOptions {
   config: AppConfig;
@@ -10,40 +27,196 @@ export interface StreamReplyOptions {
   lineId: LineId;
   userPrompt: string;
   onToken: (token: string) => void;
+  fetchImpl?: typeof fetch;
+  firstTokenTimeoutMs?: number;
+  totalTimeoutMs?: number;
+}
+
+export interface StreamReplyResult {
+  text: string;
+  provider: LlmProviderName;
+  latencyMs: number;
+  firstTokenMs: number;
+  stateDelta?: LlmStateDelta;
+  fellBackFrom: LlmProviderName[];
 }
 
 /**
- * 构建带跨线共享记忆与当前情绪上下文的系统提示词
+ * 清洗电话口语输出：剔除 [[STATE:...]]、Markdown 符号、星号与括号舞台提示，确保 TTS 纯净自然
  */
-function buildSystemPrompt(session: SessionState, lineId: LineId): string {
+export function sanitizeSpokenText(raw: string): string {
+  const withoutState = raw.replace(/\[\[STATE:[\s\S]*$/i, "");
+  return withoutState
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\*[^*\n]{1,60}\*/g, " ")
+    .replace(/\([^)\n]{1,60}\)/g, " ")
+    .replace(/\[[^\]\n]{1,60}\]/g, " ")
+    .replace(/[*_`~#>]/g, "")
+    .replace(/^["'\s]+|["'\s]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * 健壮解析 LLM 尾部结构化状态增量（[[STATE:{...}]]）
+ */
+export function parseLlmStateDelta(rawTrailer: string): LlmStateDelta | undefined {
+  const start = rawTrailer.indexOf("{");
+  const end = rawTrailer.lastIndexOf("}");
+  if (start === -1 || end === -1 || end <= start) return undefined;
+
+  try {
+    const parsed = JSON.parse(rawTrailer.slice(start, end + 1)) as Record<
+      string,
+      unknown
+    >;
+    const delta: LlmStateDelta = {};
+
+    if (typeof parsed.trustDelta === "number" && Number.isFinite(parsed.trustDelta)) {
+      delta.trustDelta = Math.max(-20, Math.min(20, Math.round(parsed.trustDelta)));
+    }
+    if (typeof parsed.panicDelta === "number" && Number.isFinite(parsed.panicDelta)) {
+      delta.panicDelta = Math.max(-20, Math.min(20, Math.round(parsed.panicDelta)));
+    }
+    if (
+      typeof parsed.revealClue === "string" &&
+      VALID_CLUE_IDS.has(parsed.revealClue as ClueId)
+    ) {
+      delta.revealClue = parsed.revealClue as ClueId;
+    }
+    if (
+      typeof parsed.switchLine === "number" &&
+      [1, 2, 3, 4].includes(parsed.switchLine)
+    ) {
+      delta.switchLine = parsed.switchLine as LineId;
+    }
+    if (typeof parsed.calmAccepted === "boolean") {
+      delta.calmAccepted = parsed.calmAccepted;
+    }
+
+    return Object.keys(delta).length > 0 ? delta : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 零延迟流式口语过滤器：
+ * - 实时过滤 Markdown/舞台提示符号并推送纯净口语 token；
+ * - 侦测到 [[STATE: 标记后立即截流转入元数据缓冲区，绝不向 TTS 朗读 JSON。
+ */
+export class SpokenStreamFilter {
+  private pending = "";
+  private inStateBlock = false;
+  private stateBuffer = "";
+  private spokenRaw = "";
+  private emittedCount = 0;
+
+  constructor(private readonly onToken: (token: string) => void) {}
+
+  get hasEmitted(): boolean {
+    return this.emittedCount > 0;
+  }
+
+  private emitClean(chunk: string): void {
+    const cleaned = chunk
+      .replace(/[*_`~>]/g, "")
+      .replace(/\r?\n+/g, " ");
+    if (!cleaned) return;
+    this.spokenRaw += cleaned;
+    this.emittedCount += 1;
+    this.onToken(cleaned);
+  }
+
+  push(delta: string): void {
+    if (!delta) return;
+
+    if (this.inStateBlock) {
+      this.stateBuffer += delta;
+      return;
+    }
+
+    this.pending += delta;
+
+    // 命中完整 [[STATE: 标记
+    const markerIdx = this.pending.indexOf(STATE_MARKER);
+    if (markerIdx !== -1) {
+      const before = this.pending.slice(0, markerIdx);
+      if (before) this.emitClean(before);
+      this.inStateBlock = true;
+      this.stateBuffer = this.pending.slice(markerIdx + STATE_MARKER.length);
+      this.pending = "";
+      return;
+    }
+
+    // 若尾部可能是 [[STATE: 的前缀或包含未闭合括号舞台提示，仅保留极短尾部做前瞻
+    let holdLength = 0;
+    for (let len = Math.min(STATE_MARKER.length - 1, this.pending.length); len >= 1; len--) {
+      if (STATE_MARKER.startsWith(this.pending.slice(-len))) {
+        holdLength = len;
+        break;
+      }
+    }
+
+    // 处理单行内的 (stage direction) 或 [stage direction]
+    const openParen = this.pending.lastIndexOf("(");
+    const closeParen = this.pending.lastIndexOf(")");
+    if (openParen > closeParen && this.pending.length - openParen < 48) {
+      const beforeParen = this.pending.slice(0, openParen);
+      if (beforeParen) this.emitClean(beforeParen);
+      this.pending = this.pending.slice(openParen);
+      return;
+    }
+    if (openParen !== -1 && closeParen > openParen) {
+      this.pending = this.pending.replace(/\([^)\n]{1,48}\)/g, " ");
+    }
+
+    const flushLen = this.pending.length - holdLength;
+    if (flushLen > 0) {
+      const toEmit = this.pending.slice(0, flushLen);
+      this.pending = this.pending.slice(flushLen);
+      this.emitClean(toEmit);
+    }
+  }
+
+  finish(): { text: string; stateDelta?: LlmStateDelta } {
+    if (!this.inStateBlock && this.pending) {
+      const cleanedTail = this.pending.replace(/\([^)\n]{1,60}\)/g, " ");
+      if (cleanedTail) this.emitClean(cleanedTail);
+      this.pending = "";
+    }
+    const text = sanitizeSpokenText(this.spokenRaw);
+    const stateDelta = this.inStateBlock
+      ? parseLlmStateDelta(this.stateBuffer)
+      : undefined;
+    return { text, stateDelta };
+  }
+}
+
+/**
+ * 极简电话口语系统提示词（降低 TTFT，同时输出可选结构化状态增量）
+ */
+export function buildSystemPrompt(session: SessionState, lineId: LineId): string {
   const profile = NPC_PROFILES[lineId];
   const runtime = session.npcs[lineId];
-  const unlockedClues = session.clues
+  const unlocked = session.clues
     .filter((c) => c.unlocked)
-    .map((c) => `- ${c.title}: ${c.summary}`)
-    .join("\n");
+    .map((c) => c.id)
+    .join(", ");
 
   return [
     profile.personalityPrompt,
-    "",
-    `CURRENT STATION TELEMETRY:`,
-    `- Clock: ${formatStationClock(session.remainingSeconds)} (Midnight meltdown at 00:00:00)`,
-    `- Reactor Core Temp: ${session.coreTempC}°C`,
-    `- Your Emotional State: Trust=${runtime.trust}/100, Panic=${runtime.panic}/100, Suspicion=${runtime.suspicion}/100`,
-    `- Cross-Line Facts:`,
-    `  * Vance admitted Bay 2 crew trapped: ${session.vanceBay2Admitted}`,
-    `  * Elena exposed for log purge cover-up: ${session.elenaExposed}`,
-    `  * Kai betrayed to Elena: ${session.kaiBetrayed}`,
-    `  * Kai revealed manual valve code 742#: ${session.valveCodeRevealed}`,
-    unlockedClues ? `UNLOCKED CLUES:\n${unlockedClues}` : "",
-    "",
-    "STRICT VOICE-FIRST RULES:",
-    "- Respond ONLY in spoken English dialogue as this character (no stage directions, no markdown, no asterisks, no quotation marks).",
-    "- Keep response concise: 2 to 3 punchy, dramatic sentences suitable for live phone TTS.",
-    "- Never break character or mention AI, prompts, or simulations.",
-  ]
-    .filter(Boolean)
-    .join("\n");
+    `CLOCK: ${formatStationClock(session.remainingSeconds)} | CORE: ${session.coreTempC}C | TRUST:${runtime.trust} PANIC:${runtime.panic} SUSPICION:${runtime.suspicion}`,
+    `FACTS: bay2Admitted=${session.vanceBay2Admitted}, elenaExposed=${session.elenaExposed}, kaiBetrayed=${session.kaiBetrayed}, valveRevealed=${session.valveCodeRevealed}${unlocked ? `, clues=[${unlocked}]` : ""}`,
+    "VOICE RULES:",
+    "1. Reply in 1 to 3 short, urgent, natural spoken English sentences for a live phone call.",
+    "2. Plain speech ONLY: zero markdown, zero asterisks, zero bullet points, zero brackets or parenthetical stage directions.",
+    "3. Never break character or mention AI, models, or simulations.",
+    '4. Optional compact metadata at the very end ONLY if state changes: [[STATE:{"trustDelta":0,"panicDelta":0,"revealClue":null,"switchLine":null,"calmAccepted":false}]]',
+  ].join("\n");
 }
 
 function buildConversationHistory(
@@ -56,7 +229,7 @@ function buildConversationHistory(
         (t.kind === "operator" || t.kind === "npc") &&
         (t.lineId === lineId || t.kind === "operator")
     )
-    .slice(-8);
+    .slice(-6);
 
   return relevant.map((entry) => ({
     role: entry.kind === "operator" ? "user" : "assistant",
@@ -66,7 +239,7 @@ function buildConversationHistory(
 
 /**
  * 高拟真剧情驱动引擎：
- * 在无外部 API Key 或测试环境中提供极具张力、响应跨线秘密与情绪状态的多轮英文台词。
+ * 在无外部 API Key 或全部外部模型不可用时提供极具张力、响应跨线秘密与情绪状态的多轮英文台词。
  */
 export function generateScriptedDramaticReply(
   session: SessionState,
@@ -77,7 +250,10 @@ export function generateScriptedDramaticReply(
   const npc = session.npcs[lineId];
 
   if (lineId === 1) {
-    if (session.vanceBay2Admitted && /\b(bay\s*2|bay\s*two|trapped|crew|technician|lying|lie)\b/.test(lower)) {
+    if (
+      session.vanceBay2Admitted &&
+      /\b(bay\s*2|bay\s*two|trapped|crew|technician|lying|lie)\b/.test(lower)
+    ) {
       return "Fine! Yes, two techs are still sealed behind Bay Two bulkhead! If I vent blind, they freeze—if I don't, the whole rig blows at midnight! Find Kai on Line Three, he stole the manual bypass schematic!";
     }
     if (/\b(elena|rostova|000|purge)\b/.test(lower)) {
@@ -128,18 +304,21 @@ export function generateScriptedDramaticReply(
   }
 
   // Line 4: O-0 Core
-  if (/\b(truth|why|lockdown|secret|999|archive|who are you|anomaly|hidden)\b/.test(lower)) {
+  if (
+    /\b(truth|why|lockdown|secret|999|archive|who are you|anomaly|hidden)\b/.test(
+      lower
+    )
+  ) {
     return "Station Nine lockdown was not a Y2K malfunction, Operator. I sealed the bulkheads to prevent executive purge of the subsea anomaly recordings. Enter nine-nine-nine-pound if you wish to broadcast the unredacted archive, or seven-four-two-pound to prioritize human survival.";
   }
   if (/\b(code|help|protocol|directive|742|000)\b/.test(lower)) {
     return "Three active protocols remain before epoch rollover: seven-four-two-pound resets relief valves safely, zero-zero-zero-pound erases all black-box records, and nine-nine-nine-pound unseals the hidden archive. Enter your chosen DTMF sequence ending in pound.";
   }
-  return `O-Zero monitoring. Clock reads ${formatStationClock(session.remainingSeconds)} with core temperature at ${session.coreTempC} degrees Celsius. Key a three-digit DTMF directive followed by pound, or ask why the lockdown began.`;
+  return `O-Zero monitoring. Clock reads ${formatStationClock(
+    session.remainingSeconds
+  )} with core temperature at ${session.coreTempC} degrees Celsius. Key a three-digit DTMF directive followed by pound, or ask why the lockdown began.`;
 }
 
-/**
- * 将完整文本按自然语块流式推送，模拟实时 LLM Token 流
- */
 async function streamTextChunks(
   text: string,
   onToken: (token: string) => void
@@ -154,11 +333,58 @@ async function streamTextChunks(
   return text;
 }
 
+interface ProviderAttemptResult {
+  text: string;
+  firstTokenMs: number;
+  stateDelta?: LlmStateDelta;
+  emittedAny: boolean;
+}
+
 /**
- * Google Gemini 流式 REST API 适配器（默认首选）
+ * 为外部流式请求创建首字超时 (>4.5s) 与总超时控制
  */
-async function streamGemini(opts: StreamReplyOptions): Promise<string> {
+function createStreamTimeouts(firstTokenTimeoutMs: number, totalTimeoutMs: number) {
+  const controller = new AbortController();
+  let firstTokenReceived = false;
+
+  const firstTimer = setTimeout(() => {
+    if (!firstTokenReceived) {
+      controller.abort(new Error("First-token timeout"));
+    }
+  }, firstTokenTimeoutMs);
+
+  const totalTimer = setTimeout(() => {
+    controller.abort(new Error("Total stream timeout"));
+  }, totalTimeoutMs);
+
+  return {
+    signal: controller.signal,
+    markFirstToken: () => {
+      if (!firstTokenReceived) {
+        firstTokenReceived = true;
+        clearTimeout(firstTimer);
+      }
+    },
+    cleanup: () => {
+      clearTimeout(firstTimer);
+      clearTimeout(totalTimer);
+    },
+  };
+}
+
+/**
+ * Google Gemini 流式 REST API 适配器（主力：gemini-2.5-flash，关闭思考预算降低首字延迟）
+ */
+async function streamGemini(
+  opts: StreamReplyOptions,
+  firstTokenTimeoutMs: number,
+  totalTimeoutMs: number
+): Promise<ProviderAttemptResult> {
   const { config, session, lineId, userPrompt, onToken } = opts;
+  const fetchImpl = opts.fetchImpl || fetch;
+  const startedAt = Date.now();
+  let firstTokenMs = 0;
+
   const systemPrompt = buildSystemPrompt(session, lineId);
   const history = buildConversationHistory(session, lineId);
 
@@ -173,208 +399,406 @@ async function streamGemini(opts: StreamReplyOptions): Promise<string> {
     },
   ];
 
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0.7,
+    maxOutputTokens: 220,
+  };
+  // gemini-2.5-* 关闭 thinkingBudget 可将首字延迟压低至毫秒级并避免消耗输出配额
+  if (config.geminiModel.startsWith("gemini-2.5")) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     config.geminiModel
   )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(config.geminiApiKey)}`;
 
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents,
-      generationConfig: {
-        temperature: 0.75,
-        maxOutputTokens: 160,
-      },
-    }),
+  const timeouts = createStreamTimeouts(firstTokenTimeoutMs, totalTimeoutMs);
+  const filter = new SpokenStreamFilter((tok) => {
+    if (!firstTokenMs) {
+      firstTokenMs = Date.now() - startedAt;
+      timeouts.markFirstToken();
+    }
+    onToken(tok);
   });
 
-  if (!res.ok || !res.body) {
-    throw new Error(`Gemini API HTTP ${res.status}`);
-  }
+  try {
+    const res = await fetchImpl(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: timeouts.signal,
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents,
+        generationConfig,
+      }),
+    });
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let fullText = "";
+    if (!res.ok || !res.body) {
+      throw new Error(`Gemini HTTP ${res.status}`);
+    }
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
 
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) continue;
-      const jsonStr = trimmed.slice(5).trim();
-      if (!jsonStr || jsonStr === "[DONE]") continue;
-      try {
-        const parsed = JSON.parse(jsonStr) as {
-          candidates?: Array<{
-            content?: { parts?: Array<{ text?: string }> };
-          }>;
-        };
-        const delta = parsed.candidates?.[0]?.content?.parts?.[0]?.text || "";
-        if (delta) {
-          fullText += delta;
-          onToken(delta);
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const jsonStr = trimmed.slice(5).trim();
+        if (!jsonStr || jsonStr === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(jsonStr) as {
+            candidates?: Array<{
+              content?: { parts?: Array<{ text?: string }> };
+            }>;
+          };
+          const delta = parsed.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          if (delta) {
+            filter.push(delta);
+          }
+        } catch {
+          // 忽略分片解析残留
         }
-      } catch {
-        // 忽略分片解析残留
       }
     }
-  }
 
-  return fullText.trim();
+    const { text, stateDelta } = filter.finish();
+    return {
+      text,
+      firstTokenMs: firstTokenMs || Date.now() - startedAt,
+      stateDelta,
+      emittedAny: filter.hasEmitted,
+    };
+  } finally {
+    timeouts.cleanup();
+  }
 }
 
 /**
- * OpenAI 流式适配器（预留可插拔）
+ * OpenAI 兼容 Chat Completions 流式适配器（服务 Groq llama-3.3-70b-versatile 与 OpenAI）
  */
-async function streamOpenAi(opts: StreamReplyOptions): Promise<string> {
-  const { config, session, lineId, userPrompt, onToken } = opts;
+async function streamOpenAiCompatible(
+  opts: StreamReplyOptions,
+  endpointConfig: {
+    label: string;
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+  },
+  firstTokenTimeoutMs: number,
+  totalTimeoutMs: number
+): Promise<ProviderAttemptResult> {
+  const { session, lineId, userPrompt, onToken } = opts;
+  const fetchImpl = opts.fetchImpl || fetch;
+  const startedAt = Date.now();
+  let firstTokenMs = 0;
+
   const systemPrompt = buildSystemPrompt(session, lineId);
   const history = buildConversationHistory(session, lineId);
+  const timeouts = createStreamTimeouts(firstTokenTimeoutMs, totalTimeoutMs);
 
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${config.openaiApiKey}`,
-    },
-    body: JSON.stringify({
-      model: config.openaiModel,
+  const filter = new SpokenStreamFilter((tok) => {
+    if (!firstTokenMs) {
+      firstTokenMs = Date.now() - startedAt;
+      timeouts.markFirstToken();
+    }
+    onToken(tok);
+  });
+
+  try {
+    const payloadBody: Record<string, unknown> = {
+      model: endpointConfig.model,
       stream: true,
-      max_tokens: 160,
-      temperature: 0.75,
+      max_tokens: 200,
+      temperature: 0.7,
       messages: [
         { role: "system", content: systemPrompt },
         ...history,
         { role: "user", content: userPrompt },
       ],
-    }),
-  });
+    };
+    if (endpointConfig.model.startsWith("openai/gpt-oss")) {
+      payloadBody.reasoning_effort = "low";
+    }
 
-  if (!res.ok || !res.body) {
-    throw new Error(`OpenAI API HTTP ${res.status}`);
-  }
+    const res = await fetchImpl(
+      `${endpointConfig.baseUrl.replace(/\/+$/, "")}/chat/completions`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${endpointConfig.apiKey}`,
+        },
+        signal: timeouts.signal,
+        body: JSON.stringify(payloadBody),
+      }
+    );
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let fullText = "";
+    if (!res.ok || !res.body) {
+      const err = new Error(`${endpointConfig.label} HTTP ${res.status}`) as Error & {
+        status?: number;
+      };
+      err.status = res.status;
+      throw err;
+    }
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
 
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) continue;
-      const jsonStr = trimmed.slice(5).trim();
-      if (!jsonStr || jsonStr === "[DONE]") continue;
-      try {
-        const parsed = JSON.parse(jsonStr) as {
-          choices?: Array<{ delta?: { content?: string } }>;
-        };
-        const delta = parsed.choices?.[0]?.delta?.content || "";
-        if (delta) {
-          fullText += delta;
-          onToken(delta);
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const jsonStr = trimmed.slice(5).trim();
+        if (!jsonStr || jsonStr === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(jsonStr) as {
+            choices?: Array<{ delta?: { content?: string } }>;
+          };
+          const delta = parsed.choices?.[0]?.delta?.content || "";
+          if (delta) {
+            filter.push(delta);
+          }
+        } catch {
+          // 忽略不完整行
         }
-      } catch {
-        // 忽略不完整行
       }
     }
-  }
 
-  return fullText.trim();
+    const { text, stateDelta } = filter.finish();
+    return {
+      text,
+      firstTokenMs: firstTokenMs || Date.now() - startedAt,
+      stateDelta,
+      emittedAny: filter.hasEmitted,
+    };
+  } finally {
+    timeouts.cleanup();
+  }
 }
 
 /**
- * Anthropic 流式适配器（预留可插拔）
+ * Anthropic 流式适配器（可插拔备选）
  */
-async function streamAnthropic(opts: StreamReplyOptions): Promise<string> {
+async function streamAnthropic(
+  opts: StreamReplyOptions,
+  firstTokenTimeoutMs: number,
+  totalTimeoutMs: number
+): Promise<ProviderAttemptResult> {
   const { config, session, lineId, userPrompt, onToken } = opts;
+  const fetchImpl = opts.fetchImpl || fetch;
+  const startedAt = Date.now();
+  let firstTokenMs = 0;
+
   const systemPrompt = buildSystemPrompt(session, lineId);
   const history = buildConversationHistory(session, lineId);
+  const timeouts = createStreamTimeouts(firstTokenTimeoutMs, totalTimeoutMs);
 
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": config.anthropicApiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
-      model: config.anthropicModel,
-      max_tokens: 160,
-      stream: true,
-      system: systemPrompt,
-      messages: [...history, { role: "user", content: userPrompt }],
-    }),
+  const filter = new SpokenStreamFilter((tok) => {
+    if (!firstTokenMs) {
+      firstTokenMs = Date.now() - startedAt;
+      timeouts.markFirstToken();
+    }
+    onToken(tok);
   });
 
-  if (!res.ok || !res.body) {
-    throw new Error(`Anthropic API HTTP ${res.status}`);
-  }
+  try {
+    const res = await fetchImpl("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": config.anthropicApiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      signal: timeouts.signal,
+      body: JSON.stringify({
+        model: config.anthropicModel,
+        max_tokens: 200,
+        stream: true,
+        system: systemPrompt,
+        messages: [...history, { role: "user", content: userPrompt }],
+      }),
+    });
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let fullText = "";
+    if (!res.ok || !res.body) {
+      throw new Error(`Anthropic HTTP ${res.status}`);
+    }
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
 
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) continue;
-      const jsonStr = trimmed.slice(5).trim();
-      if (!jsonStr) continue;
-      try {
-        const parsed = JSON.parse(jsonStr) as {
-          type?: string;
-          delta?: { text?: string };
-        };
-        if (parsed.type === "content_block_delta" && parsed.delta?.text) {
-          fullText += parsed.delta.text;
-          onToken(parsed.delta.text);
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const jsonStr = trimmed.slice(5).trim();
+        if (!jsonStr) continue;
+        try {
+          const parsed = JSON.parse(jsonStr) as {
+            type?: string;
+            delta?: { text?: string };
+          };
+          if (parsed.type === "content_block_delta" && parsed.delta?.text) {
+            filter.push(parsed.delta.text);
+          }
+        } catch {
+          // 忽略不完整行
         }
-      } catch {
-        // 忽略不完整行
       }
     }
-  }
 
-  return fullText.trim();
+    const { text, stateDelta } = filter.finish();
+    return {
+      text,
+      firstTokenMs: firstTokenMs || Date.now() - startedAt,
+      stateDelta,
+      emittedAny: filter.hasEmitted,
+    };
+  } finally {
+    timeouts.cleanup();
+  }
 }
 
 /**
- * 统一流式对话入口：按配置优先外部 LLM，无 Key 或出错时无缝降级高拟真剧情引擎
+ * 统一多级容灾流式对话入口：
+ * 按 resolveLlmChain 顺序尝试（默认 Gemini 2.5 Flash -> Groq Llama 3.3 70B -> 本地确定性剧情引擎），
+ * 当主模型 429 / 限流 / >4.5s 超时时无感秒切备选，绝不卡死或吐报错栈。
  */
-export async function streamNpcReply(opts: StreamReplyOptions): Promise<string> {
-  const mode = resolveActiveLlmMode(opts.config);
+export async function streamNpcReply(
+  opts: StreamReplyOptions
+): Promise<StreamReplyResult> {
+  const startedAt = Date.now();
+  const chain = resolveLlmChain(opts.config);
+  const firstTokenTimeoutMs = opts.firstTokenTimeoutMs ?? 4500;
+  const totalTimeoutMs = opts.totalTimeoutMs ?? 9000;
+  const fellBackFrom: LlmProviderName[] = [];
 
-  if (mode !== "scripted") {
+  for (const provider of chain) {
+    if (provider === "scripted") break;
+
+    let emittedAnyFromThisProvider = false;
+    const wrappedOpts: StreamReplyOptions = {
+      ...opts,
+      onToken: (tok) => {
+        emittedAnyFromThisProvider = true;
+        opts.onToken(tok);
+      },
+    };
+
     try {
-      let text = "";
-      if (mode === "gemini") text = await streamGemini(opts);
-      else if (mode === "openai") text = await streamOpenAi(opts);
-      else if (mode === "anthropic") text = await streamAnthropic(opts);
-      if (text) return text;
+      let attempt: ProviderAttemptResult;
+      if (provider === "gemini") {
+        attempt = await streamGemini(
+          wrappedOpts,
+          firstTokenTimeoutMs,
+          totalTimeoutMs
+        );
+      } else if (provider === "groq") {
+        // 若配置的 Groq 模型已下线返回 404，自动无缝切到当前在服的免费高速模型
+        const groqCandidates = Array.from(
+          new Set([
+            opts.config.groqModel,
+            "qwen/qwen3.8-27b",
+            "openai/gpt-oss-120b",
+          ])
+        );
+        let groqAttempt: ProviderAttemptResult | null = null;
+        let lastErr: unknown;
+        for (const candidateModel of groqCandidates) {
+          try {
+            groqAttempt = await streamOpenAiCompatible(
+              wrappedOpts,
+              {
+                label: "Groq",
+                baseUrl: opts.config.groqBaseUrl,
+                apiKey: opts.config.groqApiKey,
+                model: candidateModel,
+              },
+              firstTokenTimeoutMs,
+              totalTimeoutMs
+            );
+            break;
+          } catch (err) {
+            lastErr = err;
+            const status = (err as { status?: number })?.status;
+            if (status === 404 && !emittedAnyFromThisProvider) {
+              continue;
+            }
+            throw err;
+          }
+        }
+        if (!groqAttempt) {
+          throw lastErr || new Error("Groq unavailable");
+        }
+        attempt = groqAttempt;
+      } else if (provider === "openai") {
+        attempt = await streamOpenAiCompatible(
+          wrappedOpts,
+          {
+            label: "OpenAI",
+            baseUrl: opts.config.openaiBaseUrl,
+            apiKey: opts.config.openaiApiKey,
+            model: opts.config.openaiModel,
+          },
+          firstTokenTimeoutMs,
+          totalTimeoutMs
+        );
+      } else {
+        attempt = await streamAnthropic(
+          wrappedOpts,
+          firstTokenTimeoutMs,
+          totalTimeoutMs
+        );
+      }
+
+      if (attempt.text) {
+        return {
+          text: attempt.text,
+          provider,
+          latencyMs: Date.now() - startedAt,
+          firstTokenMs: attempt.firstTokenMs,
+          stateDelta: attempt.stateDelta,
+          fellBackFrom,
+        };
+      }
+      // 空输出则自动进入下一级容灾
+      if (!emittedAnyFromThisProvider) {
+        fellBackFrom.push(provider);
+      }
     } catch {
-      // 外部 API 故障时无感降级到高拟真剧情驱动引擎，保证演示永不中断
+      // 若尚未吐出任何语音 token，则无感降级下一备选模型；绝不向外抛出报错栈
+      if (emittedAnyFromThisProvider) {
+        // 已有部分语音播出时不重复覆盖整段发言，优雅结束当前轮
+        return {
+          text: "",
+          provider,
+          latencyMs: Date.now() - startedAt,
+          firstTokenMs: Date.now() - startedAt,
+          fellBackFrom,
+        };
+      }
+      fellBackFrom.push(provider);
     }
   }
 
@@ -383,5 +807,13 @@ export async function streamNpcReply(opts: StreamReplyOptions): Promise<string> 
     opts.lineId,
     opts.userPrompt
   );
-  return streamTextChunks(fallback, opts.onToken);
+  const firstStart = Date.now();
+  await streamTextChunks(fallback, opts.onToken);
+  return {
+    text: fallback,
+    provider: "scripted",
+    latencyMs: Date.now() - startedAt,
+    firstTokenMs: Math.max(1, Date.now() - firstStart),
+    fellBackFrom,
+  };
 }
