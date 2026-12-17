@@ -27,6 +27,10 @@ import {
 import { createTwilioSignatureMiddleware } from "./twilio/signature.js";
 import { buildOutboundTwiml, buildVoiceTwiml } from "./twilio/twiml.js";
 import { issueVoiceToken } from "./twilio/voiceToken.js";
+import {
+  NeuralTtsLruCache,
+  synthesizeNeuralSpeech,
+} from "./tts/deepgram.js";
 
 export interface SwitchboardServer {
   app: express.Express;
@@ -37,14 +41,43 @@ export interface SwitchboardServer {
   close: () => Promise<void>;
 }
 
-function resolveRequestBaseUrl(
+const LOCAL_ORIGIN_REGEX =
+  /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?$/i;
+
+export function resolveRequestBaseUrl(
   req: express.Request,
   fallbackBaseUrl: string
 ): string {
-  const host = req.get("x-forwarded-host") || req.get("host");
+  const rawHost = req.get("x-forwarded-host") || req.get("host");
+  const host = rawHost?.split(",")[0]?.trim();
   if (!host) return fallbackBaseUrl;
-  const proto = req.get("x-forwarded-proto") || req.protocol || "http";
-  return `${proto}://${host}`;
+  const rawProto = req.get("x-forwarded-proto") || req.protocol || "http";
+  const proto = rawProto.split(",")[0]?.trim().toLowerCase() || "http";
+  return `${proto}://${host}`.replace(/\/+$/, "");
+}
+
+/**
+ * 解析当前请求对应的有效公网/本地基址：
+ * 1. 若显式配置了公网 HTTPS PUBLIC_BASE_URL，优先使用显式值；
+ * 2. 否则在反向代理 HTTPS（如 Render x-forwarded-proto: https + Host）下自动推导 https:// 公网地址；
+ * 3. 本地开发回退到请求 Host 或默认配置地址。
+ */
+export function resolveEffectiveBaseUrl(
+  req: express.Request,
+  config: AppConfig
+): string {
+  const configured = config.publicBaseUrl.trim().replace(/\/+$/, "");
+  if (configured && isPublicHttpsUrl(configured)) {
+    return configured;
+  }
+  const derived = resolveRequestBaseUrl(req, configured);
+  if (isPublicHttpsUrl(derived)) {
+    return derived;
+  }
+  if (configured && !LOCAL_ORIGIN_REGEX.test(configured)) {
+    return configured;
+  }
+  return derived || configured;
 }
 
 export function createSwitchboardServer(
@@ -64,23 +97,31 @@ export function createSwitchboardServer(
   const store = new SessionStore(storePath);
   const telemetry = new TelemetryHub();
   const rateLimiter = new OutboundRateLimiter(config.rateLimitPerMin);
+  const ttsCache = new NeuralTtsLruCache();
 
   const app = express();
+  app.set("trust proxy", 1);
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: false }));
 
   // 健康检查与能力状态（严格脱敏，绝不泄漏任何 Key/Token）
-  app.get("/api/health", (_req, res) => {
+  app.get("/api/health", (req, res) => {
+    const effectiveBaseUrl = resolveEffectiveBaseUrl(req, config);
     const voiceSdkReady = isTwilioVoiceTokenConfigured(config);
-    const publicTunnelReady = isPublicHttpsUrl(config.publicBaseUrl);
+    const publicTunnelReady = isPublicHttpsUrl(effectiveBaseUrl);
     const pstnNumberReady = isTwilioOutboundConfigured(config);
-    const clientOutboundReady = isTwilioClientOutboundConfigured(config);
+    const clientOutboundReady = isTwilioClientOutboundConfigured({
+      ...config,
+      publicBaseUrl: effectiveBaseUrl,
+    });
 
     res.json({
       status: "ok",
       station: "Station 9",
       llmMode: resolveActiveLlmMode(config),
       llmChain: resolveLlmChain(config),
+      neuralTtsReady: Boolean(config.deepgramApiKey),
+      twilioTtsProvider: config.twilioTtsProvider,
       twilioVoiceConfigured: voiceSdkReady,
       twilioOutboundConfigured: pstnNumberReady,
       twilioPhoneNumber: config.twilioPhoneNumber || null,
@@ -95,6 +136,37 @@ export function createSwitchboardServer(
       },
       sessionsTracked: store.list().length,
     });
+  });
+
+  // 网页端真人神经语音合成代理（Deepgram Aura-2 / Aura-1 自动平滑回退 + 内存 LRU 缓存）
+  app.post("/api/tts", async (req, res) => {
+    const text = typeof req.body?.text === "string" ? req.body.text : "";
+    const rawLine = Number(req.body?.lineId);
+    if (![1, 2, 3, 4].includes(rawLine)) {
+      res.status(400).json({ ok: false, error: "Invalid lineId (expected 1-4)" });
+      return;
+    }
+
+    const result = await synthesizeNeuralSpeech(
+      config,
+      { text, lineId: rawLine as LineId },
+      { fetchImpl: options?.fetchImpl, cache: ttsCache }
+    );
+
+    if (!result.ok) {
+      res.status(result.status).json({
+        ok: false,
+        engine: "fallback",
+        reason: result.reason,
+      });
+      return;
+    }
+
+    res.setHeader("Content-Type", "audio/mpeg");
+    res.setHeader("Cache-Control", "private, max-age=300");
+    res.setHeader("X-Voice-Engine", "neural");
+    res.setHeader("X-Voice-Cache", result.cacheHit ? "hit" : "miss");
+    res.status(200).send(result.audio);
   });
 
   // 创建或获取持久化会话（按浏览器访客 sessionId 严格隔离，支持 forceNew 一键干净开新局）
@@ -144,13 +216,14 @@ export function createSwitchboardServer(
     res.json({ session: fresh });
   });
 
-  // Twilio Voice JS SDK Token 签发接口（无凭证时返回 simulator 模式）
+  // Twilio Voice JS SDK Token 签发接口（无凭证时返回 simulator 模式；反向代理下自动识别公网 HTTPS）
   app.post("/api/voice-token", (req, res) => {
     const identity =
       typeof req.body?.identity === "string" ? req.body.identity : undefined;
     const sessionId =
       typeof req.body?.sessionId === "string" ? req.body.sessionId : undefined;
-    const result = issueVoiceToken(config, identity, sessionId);
+    const effectiveBaseUrl = resolveEffectiveBaseUrl(req, config);
+    const result = issueVoiceToken(config, identity, sessionId, effectiveBaseUrl);
     res.json(result);
   });
 
@@ -180,8 +253,9 @@ export function createSwitchboardServer(
       req.socket.remoteAddress ||
       "local";
 
+    const effectiveBaseUrl = resolveEffectiveBaseUrl(req, config);
     const outcome = await executeOutboundCallback(
-      config,
+      { ...config, publicBaseUrl: effectiveBaseUrl },
       rateLimiter,
       {
         session,
@@ -229,9 +303,7 @@ export function createSwitchboardServer(
     const rawLine = Number(req.query.lineId || req.body?.lineId || 1);
     const lineId = ([1, 2, 3, 4].includes(rawLine) ? rawLine : 1) as LineId;
 
-    const baseUrl = config.publicBaseUrl.includes("localhost")
-      ? resolveRequestBaseUrl(req, config.publicBaseUrl)
-      : config.publicBaseUrl;
+    const baseUrl = resolveEffectiveBaseUrl(req, config);
 
     const xml = buildVoiceTwiml(config, {
       baseUrl,
@@ -259,9 +331,7 @@ export function createSwitchboardServer(
       "vance"
     ) as NpcId;
 
-    const baseUrl = config.publicBaseUrl.includes("localhost")
-      ? resolveRequestBaseUrl(req, config.publicBaseUrl)
-      : config.publicBaseUrl;
+    const baseUrl = resolveEffectiveBaseUrl(req, config);
 
     const xml = buildOutboundTwiml(config, {
       baseUrl,

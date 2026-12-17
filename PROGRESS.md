@@ -112,6 +112,29 @@
   - `npx tsc --noEmit` (`0` errors), `npm test` (**8 files, 29 tests passed**), `npm run build` (clean server + Vite bundle).
   - Muted headless Chromium E2E (**45/45 assertions passed**, 0 console/page errors), including Line 2 safe confrontation vs `[Betray Kai]` flow and `390×844` `getBoundingClientRect()` zero-overlap verification.
 
-### Remaining (M2.5 / Submission)
-- [ ] Once Trust Hub individual verification clears and US virtual number is added to Keychain (`trinity.twilio-hackathon.phone-number`), run `PUBLIC_BASE_URL=https://<tunnel> npm run twilio:sync-webhooks` to bind PSTN + TwiML App in 10 seconds.
-- [ ] Run end-to-end live phone call + browser WebRTC callback test over HTTPS tunnel and record 3-minute English Demo video for Devpost submission.
+### M3: Neural Human Voice Upgrade + Public Cloud Hosting Readiness (Completed)
+- **Web Console Neural Voice Proxy (`server/tts/deepgram.ts`, `server/app.ts`, `server/game/npcs.ts`)**
+  - Added `POST /api/tts` proxying Deepgram Aura-2 neural speech (`audio/mpeg`) for all 4 callers (`aura-2-orpheus-en`, `aura-2-thalia-en`, `aura-2-apollo-en`, `aura-2-hyperion-en`) with automatic Aura-1 fallback (`aura-orpheus-en`, `aura-asteria-en`, `aura-arcas-en`, `aura-helios-en`) on HTTP 400/404.
+  - Added 64-entry in-memory LRU cache (`NeuralTtsLruCache`) for zero-latency repeat greetings/lines, strict 600-character input cap, `X-Voice-Engine: neural` header, and sanitized `GET /api/health` fields (`neuralTtsReady`, `twilioTtsProvider`).
+  - Upgraded `web/src/audio/switchboardAudio.ts` and `web/src/hooks/useSwitchboard.ts` to play streamed neural audio through an unlocked `AudioContext` (with `<audio>` fallback), abort in-flight `/api/tts` fetches and stop playback immediately on barge-in / line switch / mute / hang-up, and keep unconfigured local fallback voices strictly within natural ranges (`pitch: 0.95–1.04`, `rate: 0.98–1.06`, zero robotic pitch distortion).
+- **Twilio ConversationRelay ElevenLabs Default (`server/config.ts`, `server/twilio/twiml.ts`, `server/twilio/conversationRelay.ts`, `.env.example`)**
+  - Switched default `TWILIO_TTS_PROVIDER` to `ElevenLabs` (`flash_v2_5` voices per caller across top-level `<ConversationRelay>`, all 4 `<Language>` nodes, and WS `relayConfig`), preserving `Google` as an optional override and keeping single-greeting + zero-bleed guarantees intact.
+- **Public Cloud Deployment & Reverse-Proxy Readiness (`render.yaml`, `Dockerfile`, `.dockerignore`, `server/app.ts`, `server/twilio/voiceToken.ts`, `scripts/start-with-keychain.sh`)**
+  - Added `render.yaml` (Render Free Web Service blueprint with `/api/health`), multi-stage Node 22 Alpine `Dockerfile` + `.dockerignore`, and Express `app.set("trust proxy", 1)`.
+  - Added `resolveEffectiveBaseUrl` so `/twiml/voice`, `/twiml/outbound`, `/api/voice-token`, `/api/outbound-call`, and `/api/health` auto-detect public `https://` and `wss://` URLs from `Host` + `x-forwarded-proto: https` behind Render/proxies while prioritizing explicit `PUBLIC_BASE_URL` when set.
+  - Extended `scripts/start-with-keychain.sh` to load `DEEPGRAM_API_KEY` from default Keychain item `trinity.deepgram.free-tier` (with `KEYCHAIN_DEEPGRAM_SERVICE` / `KEYCHAIN_DEEPGRAM_ACCOUNT` override support and common `trinity.deepgram*` fallbacks) without ever printing plaintext secrets.
+- **M3 Verification Evidence (All Exit Code `0`)**:
+  - `npx tsc --noEmit` — `0` errors.
+  - `npm test` — **9 test files, 36 tests passed** (updated `twiml.test.ts` & `oracleR1Regressions.test.ts`; added `tests/deepgramTts.test.ts` covering Aura-2 proxy, Aura-1 fallback, LRU cache, length guard, no-key degradation, Render reverse-proxy URL derivation, and Keychain `--check`).
+  - `npm run build` — clean server `tsc` + Vite production bundle.
+  - **Live Deepgram Aura-2 `/api/tts` Verification (Keychain-loaded, zero plaintext logs)**:
+    - `/api/health`: HTTP `200`, `neuralTtsReady: true`, `twilioTtsProvider: "ElevenLabs"`.
+    - Line 1 (`aura-2-orpheus-en`, Dr. Marcus Vance): HTTP `200` `audio/mpeg`, `30,528` bytes (`2359ms` miss; `3ms` LRU cache hit).
+    - Line 2 (`aura-2-thalia-en`, Elena Rostova): HTTP `200` `audio/mpeg`, `25,776` bytes (`2213ms` miss).
+    - Line 3 (`aura-2-apollo-en`, Kai Mercer): HTTP `200` `audio/mpeg`, `25,344` bytes (`1806ms` miss; `393ms` warm direct).
+    - Line 4 (`aura-2-hyperion-en`, O-0): HTTP `200` `audio/mpeg`, `41,904` bytes (`2872ms` miss; `477ms` warm direct).
+  - Muted headless Chromium E2E (`--mute-audio` + silenced `speechSynthesis`, 18/18 assertions passed, 0 console/page errors, 0 fourth-wall violations): verified desktop (`1440×900`) fallback & neural TTS barge-in/mute flows and mobile (`390×844`) modal geometry & zero-overlap layout.
+
+### Remaining (Submission)
+- [ ] Once Trust Hub individual verification clears and US virtual number is added to Keychain (`trinity.twilio-hackathon.phone-number`), run `PUBLIC_BASE_URL=https://<public-host> npm run twilio:sync-webhooks` to bind PSTN + TwiML App in 10 seconds.
+- [ ] Deploy on Render (or HTTPS tunnel), run end-to-end live phone call + browser WebRTC callback test, and record 3-minute English Demo video for Devpost submission.

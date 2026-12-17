@@ -8,11 +8,44 @@ import {
 } from "../server/twilio/twiml.js";
 
 describe("TwiML Generation & XML Security", () => {
-  const baseConfig = loadConfig({
+  const defaultElevenLabsConfig = loadConfig({
+    PUBLIC_BASE_URL: "https://switchboard.example.com",
+    TWILIO_TRANSCRIPTION_PROVIDER: "Deepgram",
+    TWILIO_SPEECH_MODEL: "nova-3-general",
+  });
+
+  const googleConfig = loadConfig({
     PUBLIC_BASE_URL: "https://switchboard.example.com",
     TWILIO_TTS_PROVIDER: "Google",
     TWILIO_TRANSCRIPTION_PROVIDER: "Deepgram",
     TWILIO_SPEECH_MODEL: "nova-3-general",
+  });
+
+  it("defaults TWILIO_TTS_PROVIDER to ElevenLabs with aligned flash_v2_5 voices across all 4 <Language> nodes", () => {
+    expect(defaultElevenLabsConfig.twilioTtsProvider).toBe("ElevenLabs");
+
+    const xml = buildVoiceTwiml(defaultElevenLabsConfig, {
+      sessionId: "st9_el01",
+      callerId: "+14155550199",
+      lineId: 1,
+    });
+
+    expect(xml).toContain(`ttsProvider="ElevenLabs"`);
+    expect(xml).toContain(
+      `voice="pNInz6obpgDQGcFmaJgB-flash_v2_5-1.08_0.8_0.7" ttsLanguage="en-US"`
+    );
+    expect(xml).toContain(
+      `<Language code="en-US" ttsProvider="ElevenLabs" voice="pNInz6obpgDQGcFmaJgB-flash_v2_5-1.08_0.8_0.7"`
+    );
+    expect(xml).toContain(
+      `<Language code="en-AU" ttsProvider="ElevenLabs" voice="EXAVITQu4vr4xnSDxMaL-flash_v2_5-1.0_0.9_0.8"`
+    );
+    expect(xml).toContain(
+      `<Language code="en-IN" ttsProvider="ElevenLabs" voice="TX3LPaxmHKxFdv7VOQHJ-flash_v2_5-1.15_0.75_0.7"`
+    );
+    expect(xml).toContain(
+      `<Language code="en-GB" ttsProvider="ElevenLabs" voice="JBFqnCBsd6RMkjVDRZzb-flash_v2_5-0.9_0.95_0.85"`
+    );
   });
 
   it("escapes all XML special characters cleanly", () => {
@@ -32,7 +65,7 @@ describe("TwiML Generation & XML Security", () => {
   });
 
   it("generates valid ConversationRelay voice TwiML with escaped attributes", () => {
-    const xml = buildVoiceTwiml(baseConfig, {
+    const xml = buildVoiceTwiml(defaultElevenLabsConfig, {
       sessionId: `sess_"<bad>&'`,
       callerId: "+14155550199",
       lineId: 1,
@@ -52,21 +85,36 @@ describe("TwiML Generation & XML Security", () => {
     expect(xml).not.toContain(`sess_"<bad>`);
   });
 
-  it("generates outbound callback TwiML with unified NPC voice/language and zero duplicate welcomeGreeting", () => {
-    const xml = buildOutboundTwiml(baseConfig, {
+  it("generates outbound callback TwiML with unified NPC voice/language and zero duplicate welcomeGreeting (ElevenLabs default + Google override)", () => {
+    const elevenXml = buildOutboundTwiml(defaultElevenLabsConfig, {
       sessionId: "st9_cb01",
       npcId: "kai",
       openingLine: "Operator—why did you tell Elena where I was hiding?",
     });
 
-    expect(xml).not.toContain(`welcomeGreeting=`);
-    expect(xml).toContain(`voice="en-IN-Neural2-B" ttsLanguage="en-IN"`);
-    expect(xml).toContain(`<Language code="en-IN" ttsProvider="Google" voice="en-IN-Neural2-B"`);
-    expect(xml).toContain(`<Parameter name="npcId" value="kai" />`);
-    expect(xml).toContain(`<Parameter name="initialLine" value="3" />`);
-    expect(xml).toContain(`<Parameter name="callback" value="true" />`);
-    expect(xml).toContain(
+    expect(elevenXml).not.toContain(`welcomeGreeting=`);
+    expect(elevenXml).toContain(
+      `voice="TX3LPaxmHKxFdv7VOQHJ-flash_v2_5-1.15_0.75_0.7" ttsLanguage="en-IN"`
+    );
+    expect(elevenXml).toContain(
+      `<Language code="en-IN" ttsProvider="ElevenLabs" voice="TX3LPaxmHKxFdv7VOQHJ-flash_v2_5-1.15_0.75_0.7"`
+    );
+    expect(elevenXml).toContain(`<Parameter name="npcId" value="kai" />`);
+    expect(elevenXml).toContain(`<Parameter name="initialLine" value="3" />`);
+    expect(elevenXml).toContain(`<Parameter name="callback" value="true" />`);
+    expect(elevenXml).toContain(
       `<Parameter name="openingLine" value="Operator—why did you tell Elena where I was hiding?" />`
+    );
+
+    const googleXml = buildOutboundTwiml(googleConfig, {
+      sessionId: "st9_cb02",
+      npcId: "kai",
+      openingLine: "Operator—why did you tell Elena where I was hiding?",
+    });
+    expect(googleXml).not.toContain(`welcomeGreeting=`);
+    expect(googleXml).toContain(`voice="en-IN-Neural2-B" ttsLanguage="en-IN"`);
+    expect(googleXml).toContain(
+      `<Language code="en-IN" ttsProvider="Google" voice="en-IN-Neural2-B"`
     );
   });
 });

@@ -35,7 +35,8 @@ function sanitizeIdentity(raw: string): string {
 export function issueVoiceToken(
   config: AppConfig,
   rawIdentity?: string,
-  sessionId?: string
+  sessionId?: string,
+  effectiveBaseUrl?: string
 ): VoiceTokenResult {
   const fallbackIdentity = sessionId
     ? `operator-${sessionId}`
@@ -44,7 +45,9 @@ export function issueVoiceToken(
     sanitizeIdentity(rawIdentity || fallbackIdentity) || "operator-station9";
 
   const configured = isTwilioVoiceTokenConfigured(config);
-  const publicTunnelReady = isPublicHttpsUrl(config.publicBaseUrl);
+  const publicTunnelReady = isPublicHttpsUrl(
+    effectiveBaseUrl || config.publicBaseUrl
+  );
   const liveVoiceReady = configured && publicTunnelReady;
 
   if (!configured) {

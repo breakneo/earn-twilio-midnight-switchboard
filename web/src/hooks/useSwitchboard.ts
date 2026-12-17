@@ -481,6 +481,7 @@ export function useSwitchboard(): SwitchboardController {
 
       if (healthRes.ok) {
         const health = (await healthRes.json()) as {
+          neuralTtsReady?: boolean;
           twilioPhoneNumber?: string | null;
           twilioOutboundConfigured?: boolean;
           twilioVoiceConfigured?: boolean;
@@ -490,6 +491,7 @@ export function useSwitchboard(): SwitchboardController {
             clientOutboundReady?: boolean;
           };
         };
+        switchboardAudio.setNeuralTtsEnabled(Boolean(health.neuralTtsReady));
         setTrunkPhoneNumber(health.twilioPhoneNumber || null);
         setLiveTrunkReady(
           Boolean(
@@ -673,6 +675,7 @@ export function useSwitchboard(): SwitchboardController {
         window.clearTimeout(ringTimerRef.current);
         ringTimerRef.current = null;
       }
+      switchboardAudio.unlock();
       switchboardAudio.stopRing();
       setIncomingRing(null);
       setShowIntro(false);
@@ -773,6 +776,8 @@ export function useSwitchboard(): SwitchboardController {
       }
       if (isSpeaking) {
         sendInterrupt();
+      } else {
+        switchboardAudio.stopSpeech();
       }
       // 立即乐观回显玩家发言气泡并显示回应动效，消除慢模型首字空窗期
       setOptimisticEntry({
@@ -800,6 +805,7 @@ export function useSwitchboard(): SwitchboardController {
   const switchLine = useCallback(
     (lineId: LineId) => {
       clearDialTimers();
+      switchboardAudio.unlock();
       switchboardAudio.playPatchClick();
       if (!inCallRef.current) {
         pickUp({ initialLine: lineId });
@@ -843,6 +849,7 @@ export function useSwitchboard(): SwitchboardController {
 
   const sendDtmf = useCallback(
     (digit: string) => {
+      switchboardAudio.unlock();
       switchboardAudio.playDtmf(digit);
       if (digit === "#") {
         switchboardAudio.playCalmChime();
@@ -959,6 +966,9 @@ export function useSwitchboard(): SwitchboardController {
     setMuted((prev) => {
       const next = !prev;
       switchboardAudio.setMuted(next);
+      if (next) {
+        setIsSpeaking(false);
+      }
       if (activeTwilioCallRef.current) {
         try {
           activeTwilioCallRef.current.mute(next);
@@ -971,6 +981,7 @@ export function useSwitchboard(): SwitchboardController {
   }, []);
 
   const answerIncoming = useCallback(() => {
+    switchboardAudio.unlock();
     // 若有真实 Twilio Voice Outbound 来电，直接接听真语音通话
     if (incomingTwilioCallRef.current) {
       const call = incomingTwilioCallRef.current;

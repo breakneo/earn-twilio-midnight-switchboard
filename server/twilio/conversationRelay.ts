@@ -25,6 +25,7 @@ import { NPC_BY_ID, NPC_PROFILES } from "../game/npcs.js";
 import { streamNpcReply } from "../llm/provider.js";
 import { isExternalCallerId } from "../store/sessionStore.js";
 import type { SessionStore } from "../store/sessionStore.js";
+import { resolveNpcRelayVoice } from "./twiml.js";
 
 /**
  * 实时遥测广播中心（向前端总机伴随台推送状态与事件）
@@ -135,6 +136,8 @@ export function attachConversationRelaySocket(
   const sendRelayLanguageAndVoiceConfig = (targetSession: SessionState): void => {
     const activeNpc = targetSession.npcs[targetSession.activeLine];
     const profile = NPC_PROFILES[targetSession.activeLine];
+    const activeVoiceId = resolveNpcRelayVoice(profile, config.twilioTtsProvider);
+    activeNpc.voiceId = activeVoiceId;
     store.save(targetSession);
     // 标准 Twilio ConversationRelay 动态语言与声线切换消息
     sendJson(ws, {
@@ -147,7 +150,7 @@ export function attachConversationRelaySocket(
       session: targetSession,
       relayConfig: {
         lineId: activeNpc.lineId,
-        voiceId: activeNpc.voiceId,
+        voiceId: activeVoiceId,
         ttsLanguage: profile.ttsLanguage,
         interruptible: activeNpc.interruptible,
       },

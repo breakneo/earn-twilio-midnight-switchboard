@@ -92,7 +92,7 @@ export function selectVoiceForLine<T extends VoiceCandidateLike>(
   return assigned.get(lineId) || voices[0] || null;
 }
 
-const LINE_VOICE_PROFILES: Record<
+export const LINE_VOICE_PROFILES: Record<
   LineId,
   {
     rate: number;
@@ -101,10 +101,10 @@ const LINE_VOICE_PROFILES: Record<
     preferredPatterns: RegExp[];
   }
 > = {
-  // Line 1: Dr. Marcus Vance — 焦躁沉稳的资深男性总工
+  // Line 1: Dr. Marcus Vance — 焦躁沉稳的资深男性总工（自然兜底音调，拒绝机械变声）
   1: {
-    rate: 1.08,
-    pitch: 0.86,
+    rate: 1.04,
+    pitch: 0.96,
     lang: "en-US",
     preferredPatterns: [
       /evan|aaron|alex|arthur|daniel|oliver/i,
@@ -115,8 +115,8 @@ const LINE_VOICE_PROFILES: Record<
   },
   // Line 2: Elena Rostova — 冷静锐利的企业危机公关总监（女声）
   2: {
-    rate: 0.99,
-    pitch: 1.04,
+    rate: 1.0,
+    pitch: 1.02,
     lang: "en-US",
     preferredPatterns: [
       /samantha|ava|zoe|serena|victoria|karen|moira|tessa/i,
@@ -127,8 +127,8 @@ const LINE_VOICE_PROFILES: Record<
   },
   // Line 3: Kai Mercer — 藏身通风管的急促年轻实习生
   3: {
-    rate: 1.14,
-    pitch: 1.12,
+    rate: 1.06,
+    pitch: 1.04,
     lang: "en-US",
     preferredPatterns: [
       /nathan|tom|lee|gordon|rishi|nicky/i,
@@ -136,10 +136,10 @@ const LINE_VOICE_PROFILES: Record<
       /aaron|alex|daniel/i,
     ],
   },
-  // Line 4: O-0 Core — 冰冷克制的 1989 复古主机（低沉英音，拒绝刺耳失真音）
+  // Line 4: O-0 Core — 沉稳克制的 1989 复古主机（自然低稳英音，严禁极端降调失真）
   4: {
-    rate: 0.9,
-    pitch: 0.72,
+    rate: 0.98,
+    pitch: 0.95,
     lang: "en-GB",
     preferredPatterns: [
       /google uk english male|oliver|malcolm|daniel|arthur/i,
@@ -150,14 +150,20 @@ const LINE_VOICE_PROFILES: Record<
 };
 
 /**
- * 纯 Web Audio API 复古总机音效合成器 + 4 角色自然英文语音播报器（零外部音频素材）
+ * 复古总机 Web Audio 音效合成器 + 云端真人神经语音流播报器（支持瞬时打断与自然兜底）
  */
 class SwitchboardAudioEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private neuralTtsEnabled = false;
   private ringInterval: number | null = null;
   private cachedVoices: SpeechSynthesisVoice[] = [];
   private voicesListenerAttached = false;
+  private speechGeneration = 0;
+  private activeFetchController: AbortController | null = null;
+  private activeAudioSource: AudioBufferSourceNode | null = null;
+  private activeHtmlAudio: HTMLAudioElement | null = null;
+  private activeObjectUrl: string | null = null;
 
   private ensureContext(): AudioContext | null {
     if (this.muted || typeof window === "undefined") return null;
@@ -195,6 +201,21 @@ class SwitchboardAudioEngine {
 
   private pickVoiceForLine(lineId: LineId): SpeechSynthesisVoice | null {
     return selectVoiceForLine(lineId, this.getNaturalEnglishVoices());
+  }
+
+  setNeuralTtsEnabled(enabled: boolean): void {
+    this.neuralTtsEnabled = enabled;
+  }
+
+  isNeuralTtsEnabled(): boolean {
+    return this.neuralTtsEnabled;
+  }
+
+  /**
+   * 在用户首次点击摘机/按键等手势内解锁 AudioContext，确保首句真人求救音零阻塞响起
+   */
+  unlock(): void {
+    this.ensureContext();
   }
 
   setMuted(muted: boolean): void {
@@ -345,18 +366,24 @@ class SwitchboardAudioEngine {
     }
   }
 
-  /**
-   * 浏览器本地 SpeechSynthesis 按 4 位 NPC 不同高质量自然英文声线朗读
-   */
-  speakAsLine(lineId: LineId, text: string, onEnd?: () => void): void {
+  private speakWithBrowserFallback(
+    lineId: LineId,
+    text: string,
+    generation: number,
+    onEnd?: () => void
+  ): void {
     if (
+      generation !== this.speechGeneration ||
       this.muted ||
       typeof window === "undefined" ||
       !("speechSynthesis" in window)
     ) {
-      onEnd?.();
+      if (generation === this.speechGeneration) {
+        onEnd?.();
+      }
       return;
     }
+
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
@@ -370,15 +397,242 @@ class SwitchboardAudioEngine {
         utter.voice = chosenVoice;
       }
 
-      utter.onend = () => onEnd?.();
-      utter.onerror = () => onEnd?.();
+      const finish = () => {
+        if (generation === this.speechGeneration) {
+          onEnd?.();
+        }
+      };
+      utter.onend = finish;
+      utter.onerror = finish;
       window.speechSynthesis.speak(utter);
     } catch {
-      onEnd?.();
+      if (generation === this.speechGeneration) {
+        onEnd?.();
+      }
     }
   }
 
+  private async playNeuralBuffer(
+    arrayBuffer: ArrayBuffer,
+    generation: number,
+    onEnd?: () => void
+  ): Promise<boolean> {
+    if (generation !== this.speechGeneration || this.muted) {
+      return true;
+    }
+
+    // 优先经已解锁的 AudioContext 播放，规避浏览器异步 fetch 后的自动播放限制并保持清晰温润的听筒质感
+    const ctx = this.ensureContext();
+    if (ctx) {
+      try {
+        if (ctx.state === "suspended") {
+          await ctx.resume();
+        }
+        const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+        if (generation !== this.speechGeneration || this.muted) {
+          return true;
+        }
+
+        const source = ctx.createBufferSource();
+        source.buffer = decoded;
+
+        // 极轻低切滤除杂音，完整保留真人神经声线细节，不刺耳不失真
+        const highpass = ctx.createBiquadFilter();
+        highpass.type = "highpass";
+        highpass.frequency.setValueAtTime(85, ctx.currentTime);
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(1.0, ctx.currentTime);
+
+        source.connect(highpass);
+        highpass.connect(gain);
+        gain.connect(ctx.destination);
+
+        this.activeAudioSource = source;
+        source.onended = () => {
+          if (this.activeAudioSource === source) {
+            this.activeAudioSource = null;
+          }
+          try {
+            source.disconnect();
+            highpass.disconnect();
+            gain.disconnect();
+          } catch {
+            // 忽略已断开节点清理异常
+          }
+          if (generation === this.speechGeneration) {
+            onEnd?.();
+          }
+        };
+        source.start(0);
+        return true;
+      } catch {
+        // AudioContext 解码受限时继续尝试原生 <audio> 播放
+      }
+    }
+
+    if (generation !== this.speechGeneration || this.muted || typeof Audio === "undefined") {
+      return true;
+    }
+
+    try {
+      const blob = new Blob([arrayBuffer], { type: "audio/mpeg" });
+      const objectUrl = URL.createObjectURL(blob);
+      const audio = new Audio(objectUrl);
+      audio.preload = "auto";
+      this.activeObjectUrl = objectUrl;
+      this.activeHtmlAudio = audio;
+
+      const cleanup = () => {
+        if (this.activeHtmlAudio === audio) {
+          this.activeHtmlAudio = null;
+        }
+        if (this.activeObjectUrl === objectUrl) {
+          URL.revokeObjectURL(objectUrl);
+          this.activeObjectUrl = null;
+        }
+      };
+
+      audio.onended = () => {
+        cleanup();
+        if (generation === this.speechGeneration) {
+          onEnd?.();
+        }
+      };
+      audio.onerror = () => {
+        cleanup();
+        if (generation === this.speechGeneration) {
+          onEnd?.();
+        }
+      };
+
+      await audio.play();
+      return true;
+    } catch {
+      if (this.activeObjectUrl) {
+        URL.revokeObjectURL(this.activeObjectUrl);
+        this.activeObjectUrl = null;
+      }
+      this.activeHtmlAudio = null;
+      return false;
+    }
+  }
+
+  private async playNeuralSpeech(
+    lineId: LineId,
+    text: string,
+    generation: number,
+    onEnd?: () => void
+  ): Promise<void> {
+    const controller = new AbortController();
+    this.activeFetchController = controller;
+
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, lineId }),
+        signal: controller.signal,
+      });
+
+      if (this.activeFetchController === controller) {
+        this.activeFetchController = null;
+      }
+
+      if (generation !== this.speechGeneration || this.muted) {
+        return;
+      }
+
+      if (res.ok && res.headers.get("content-type")?.toLowerCase().includes("audio")) {
+        const audioBytes = await res.arrayBuffer();
+        if (generation !== this.speechGeneration || this.muted) {
+          return;
+        }
+        if (audioBytes.byteLength > 0) {
+          const played = await this.playNeuralBuffer(audioBytes, generation, onEnd);
+          if (played) {
+            return;
+          }
+        }
+      }
+    } catch {
+      if (this.activeFetchController === controller) {
+        this.activeFetchController = null;
+      }
+      if (controller.signal.aborted || generation !== this.speechGeneration || this.muted) {
+        return;
+      }
+    }
+
+    // 云端神经语音暂不可用或播放受限时，静默回退至自然语速/正常音调本地语音兜底
+    this.speakWithBrowserFallback(lineId, text, generation, onEnd);
+  }
+
+  /**
+   * 播放角色语音：服务端开启神经语音时优先播放高清音频流，支持瞬间打断与无缝自然兜底
+   */
+  speakAsLine(lineId: LineId, text: string, onEnd?: () => void): void {
+    this.stopSpeech();
+    const generation = this.speechGeneration;
+    const trimmed = text.trim();
+
+    if (this.muted || !trimmed || typeof window === "undefined") {
+      onEnd?.();
+      return;
+    }
+
+    if (this.neuralTtsEnabled) {
+      void this.playNeuralSpeech(lineId, trimmed, generation, onEnd);
+      return;
+    }
+
+    this.speakWithBrowserFallback(lineId, trimmed, generation, onEnd);
+  }
+
   stopSpeech(): void {
+    this.speechGeneration += 1;
+
+    if (this.activeFetchController) {
+      this.activeFetchController.abort();
+      this.activeFetchController = null;
+    }
+
+    if (this.activeAudioSource) {
+      const source = this.activeAudioSource;
+      this.activeAudioSource = null;
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        // 忽略已结束音频源异常
+      }
+      try {
+        source.disconnect();
+      } catch {
+        // 忽略已断开节点异常
+      }
+    }
+
+    if (this.activeHtmlAudio) {
+      const audio = this.activeHtmlAudio;
+      this.activeHtmlAudio = null;
+      audio.onended = null;
+      audio.onerror = null;
+      try {
+        audio.pause();
+        audio.currentTime = 0;
+        audio.removeAttribute("src");
+        audio.load();
+      } catch {
+        // 忽略停止播放异常
+      }
+    }
+
+    if (this.activeObjectUrl) {
+      URL.revokeObjectURL(this.activeObjectUrl);
+      this.activeObjectUrl = null;
+    }
+
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }

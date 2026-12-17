@@ -26,16 +26,21 @@ export interface NpcProfile {
   role: string;
   location: string;
   extension: string;
-  /** Twilio ConversationRelay 推荐声线 ID (Google TTS 默认) */
+  /** Twilio ConversationRelay 推荐声线 ID (ElevenLabs 默认) */
   voiceId: string;
   /** Twilio ConversationRelay 多线动态切声对应的英文区域语言码 */
   ttsLanguage: string;
-  /** 不同 TTS Provider 下的高辨识度声线映射（支持 Google / ElevenLabs） */
+  /** 不同 TTS Provider 下的高辨识度声线映射（支持 ElevenLabs / Google） */
   relayVoices: {
     google: string;
     elevenlabs: string;
   };
-  /** 本地浏览器语音合成音调/语速配置 */
+  /** 网页端神经语音（Deepgram Aura-2 主声线 + Aura-1 自动平滑回退） */
+  deepgramVoices: {
+    aura2: string;
+    aura1: string;
+  };
+  /** 本地浏览器语音合成自然音调/语速兜底配置（严禁极端变声） */
   browserVoice: {
     rate: number;
     pitch: number;

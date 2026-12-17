@@ -18,15 +18,19 @@ export const NPC_PROFILES: Record<LineId, NpcProfile> = {
     role: "Paranoid Chief Engineer",
     location: "Reactor Deck B",
     extension: "EXT 101",
-    voiceId: "en-US-Journey-D",
+    voiceId: "pNInz6obpgDQGcFmaJgB-flash_v2_5-1.08_0.8_0.7",
     ttsLanguage: "en-US",
     relayVoices: {
       google: "en-US-Journey-D",
       elevenlabs: "pNInz6obpgDQGcFmaJgB-flash_v2_5-1.08_0.8_0.7",
     },
+    deepgramVoices: {
+      aura2: "aura-2-orpheus-en",
+      aura1: "aura-orpheus-en",
+    },
     browserVoice: {
-      rate: 1.12,
-      pitch: 0.78,
+      rate: 1.04,
+      pitch: 0.96,
       preferredGender: "male",
     },
     greeting:
@@ -47,15 +51,19 @@ export const NPC_PROFILES: Record<LineId, NpcProfile> = {
     role: "Corporate Crisis Director",
     location: "Executive Comms Vault",
     extension: "EXT 204",
-    voiceId: "en-AU-Neural2-C",
+    voiceId: "EXAVITQu4vr4xnSDxMaL-flash_v2_5-1.0_0.9_0.8",
     ttsLanguage: "en-AU",
     relayVoices: {
       google: "en-AU-Neural2-C",
       elevenlabs: "EXAVITQu4vr4xnSDxMaL-flash_v2_5-1.0_0.9_0.8",
     },
+    deepgramVoices: {
+      aura2: "aura-2-thalia-en",
+      aura1: "aura-asteria-en",
+    },
     browserVoice: {
       rate: 1.0,
-      pitch: 1.05,
+      pitch: 1.02,
       preferredGender: "female",
     },
     greeting:
@@ -76,15 +84,19 @@ export const NPC_PROFILES: Record<LineId, NpcProfile> = {
     role: "Junior Systems Intern",
     location: "Maintenance Vent 3-C",
     extension: "EXT 309",
-    voiceId: "en-IN-Neural2-B",
+    voiceId: "TX3LPaxmHKxFdv7VOQHJ-flash_v2_5-1.15_0.75_0.7",
     ttsLanguage: "en-IN",
     relayVoices: {
       google: "en-IN-Neural2-B",
       elevenlabs: "TX3LPaxmHKxFdv7VOQHJ-flash_v2_5-1.15_0.75_0.7",
     },
+    deepgramVoices: {
+      aura2: "aura-2-apollo-en",
+      aura1: "aura-arcas-en",
+    },
     browserVoice: {
-      rate: 1.18,
-      pitch: 1.16,
+      rate: 1.06,
+      pitch: 1.04,
       preferredGender: "male",
     },
     greeting:
@@ -105,15 +117,19 @@ export const NPC_PROFILES: Record<LineId, NpcProfile> = {
     role: "Legacy Mainframe Core",
     location: "Sub-Level 4 Cold Vault",
     extension: "EXT 000",
-    voiceId: "en-GB-Neural2-D",
+    voiceId: "JBFqnCBsd6RMkjVDRZzb-flash_v2_5-0.9_0.95_0.85",
     ttsLanguage: "en-GB",
     relayVoices: {
       google: "en-GB-Neural2-D",
       elevenlabs: "JBFqnCBsd6RMkjVDRZzb-flash_v2_5-0.9_0.95_0.85",
     },
+    deepgramVoices: {
+      aura2: "aura-2-hyperion-en",
+      aura1: "aura-helios-en",
+    },
     browserVoice: {
-      rate: 0.9,
-      pitch: 0.65,
+      rate: 0.98,
+      pitch: 0.95,
       preferredGender: "neutral",
     },
     greeting:

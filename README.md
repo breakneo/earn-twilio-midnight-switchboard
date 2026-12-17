@@ -10,7 +10,8 @@ Thirteen minutes before the Y2K rollover, subsea relay **Station 9** goes dark u
 
 ## Highlights & Twilio Voice Capabilities
 
-- **Zero-Drop Multi-NPC Line Patching (`WS /ws/conversation-relay`)**: Press DTMF `1`–`4` or speak `"switch to line 3"` mid-call to hot-swap NPC personas, memory contexts, and Twilio ConversationRelay `<Language>` voice profiles (`en-US`, `en-AU`, `en-IN`, `en-GB`, supporting `Google` and `ElevenLabs` TTS) without dropping the call.
+- **Zero-Drop Multi-NPC Line Patching (`WS /ws/conversation-relay`)**: Press DTMF `1`–`4` or speak `"switch to line 3"` mid-call to hot-swap NPC personas, memory contexts, and Twilio ConversationRelay `<Language>` voice profiles (`en-US`, `en-AU`, `en-IN`, `en-GB`, defaulting to **ElevenLabs `flash_v2_5`** neural voices with `Google` also supported) without dropping the call.
+- **Studio-Grade Web Neural Voice (`POST /api/tts`)**: Powered by **Deepgram Aura-2** (`aura-2-orpheus-en`, `aura-2-thalia-en`, `aura-2-apollo-en`, `aura-2-hyperion-en`) with automatic Aura-1 fallback, 64-entry in-memory LRU caching for instant opening-line playback, immediate barge-in cancellation on line switch/interrupt/mute, and natural browser speech fallback when no `DEEPGRAM_API_KEY` is configured.
 - **Official `@twilio/voice-sdk` Browser Softphone + Dual-Mode Console**: Automatically upgrades to a live Twilio WebRTC `Device` (`device.connect`, `call.sendDigits`, `device.on("incoming")` callback pickup) when Twilio credentials and a public HTTPS `PUBLIC_BASE_URL` are active, while preserving an instant zero-credential local desk console on `http://localhost`.
 - **Dynamic Interruption Control (`interruptible: "any"` ↔ `"dtmf"`)**: When Chief Engineer **Dr. Marcus Vance** (Line 1) spikes above `80%` panic, he locks out voice interruptions and shouts over you—forcing you to transmit the switchboard calm tone (`#`) via DTMF or gather counter-evidence on another line.
 - **Multi-Tier Streaming LLM Failover**: Primary **Google Gemini (`gemini-2.5-flash`, zero thinking budget)** → automatic **Groq** fast OpenAI-compatible failover (`qwen/qwen3.8-27b`, triggers seamlessly on HTTP 429 / >4.5s first-token timeout, with automatic recovery if a retired model ID is configured) → deterministic local dramatic engine. Spoken output is streamed live with zero Markdown/stage-direction artifacts while safely parsing structured state deltas (`trustDelta`, `panicDelta`, `revealClue`, `switchLine`, `calmAccepted`).
@@ -64,14 +65,25 @@ npm run dev
 Open `http://localhost:5173` (or run `npm run build && npm start` and open `http://localhost:3001`). Click **ANSWER EMERGENCY CALL** to connect Line 1 immediately.
 
 ### 2. Run with macOS Keychain Live Credentials (Zero Plaintext Secrets)
-On macOS, credentials stored in Keychain (`trinity.twilio-hackathon.*`, `trinity.google-ai-studio.free-tier`, `trinity.groq.free-tier`) load directly into the server process without ever writing secrets to disk (`.env` and explicit shell variables take precedence):
+On macOS, credentials stored in Keychain (`trinity.twilio-hackathon.*`, `trinity.google-ai-studio.free-tier`, `trinity.groq.free-tier`, `trinity.deepgram*`) load directly into the server process without ever writing secrets to disk (`.env` and explicit shell variables take precedence):
 
 ```bash
 npm run dev:live      # Dev mode with Keychain credentials
 npm run build && npm run start:live   # Production mode with Keychain credentials
 ```
 
-### 3. Connect Public HTTPS Tunnel & Live Twilio Voice
+### 3. Deploy to Render (One-Click Blueprint) or Docker
+This repository ships with [`render.yaml`](render.yaml) (Render Free Web Service blueprint) and a multi-stage [`Dockerfile`](Dockerfile):
+
+1. **Render Blueprint**: Create a new Blueprint / Web Service from this repo on Render. Render automatically runs `npm ci && npm run build`, starts `npm start`, and monitors `/api/health`.
+2. **Environment Secrets**: Add `GEMINI_API_KEY`, `GROQ_API_KEY`, `DEEPGRAM_API_KEY`, and your Twilio keys in Render's Environment tab. Express runs with `trust proxy` enabled, so `/twiml/voice`, `/twiml/outbound`, and `/api/voice-token` automatically derive `https://` and `wss://` public callback URLs from Render's reverse-proxy headers (or honor explicit `PUBLIC_BASE_URL` if set).
+3. **Docker**:
+   ```bash
+   docker build -t midnight-switchboard .
+   docker run -p 3001:3001 --env-file .env midnight-switchboard
+   ```
+
+### 4. Connect Public HTTPS Tunnel & Live Twilio Voice
 1. Start an HTTPS tunnel to port `3001` (e.g. `ngrok http 3001` or `cloudflared tunnel --url http://localhost:3001`).
 2. Sync your Twilio TwiML App (and PSTN number, if configured) in one command:
    ```bash
@@ -95,9 +107,10 @@ See [`.env.example`](.env.example) for the complete reference:
 - `GEMINI_API_KEY` / `GEMINI_MODEL` (`gemini-2.5-flash`) — Primary streaming LLM.
 - `GROQ_API_KEY` / `GROQ_BASE_URL` / `GROQ_MODEL` (`qwen/qwen3.8-27b`) — Fast automatic failover LLM.
 - `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL`, `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` — Optional alternative providers.
+- `DEEPGRAM_API_KEY` — Optional Deepgram Aura-2 / Aura neural voice API key for `/api/tts` in the web console (falls back gracefully when unset).
 - `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_API_KEY`, `TWILIO_API_SECRET`, `TWILIO_TWIML_APP_SID`, `TWILIO_PHONE_NUMBER`.
 - `TWILIO_VALIDATE_SIGNATURE` (`false` in local dev, set `true` on public webhooks).
-- `TWILIO_TTS_PROVIDER` (`Google` | `ElevenLabs`), `TWILIO_TRANSCRIPTION_PROVIDER`, `TWILIO_SPEECH_MODEL`.
+- `TWILIO_TTS_PROVIDER` (`ElevenLabs` default | `Google`), `TWILIO_TRANSCRIPTION_PROVIDER`, `TWILIO_SPEECH_MODEL`.
 - `OUTBOUND_ALLOWLIST`, `RATE_LIMIT_PER_MIN` — Outbound callback anti-fraud controls.
 
 ---

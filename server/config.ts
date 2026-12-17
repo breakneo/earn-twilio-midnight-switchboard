@@ -20,6 +20,7 @@ export interface AppConfig {
   openaiModel: string;
   anthropicApiKey: string;
   anthropicModel: string;
+  deepgramApiKey: string;
   twilioAccountSid: string;
   twilioAuthToken: string;
   twilioApiKey: string;
@@ -73,7 +74,9 @@ function parseAllowlist(raw: string | undefined): string[] {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const port = parsePositiveInt(env.PORT, 3001);
   const publicBaseUrl = (
-    env.PUBLIC_BASE_URL || `http://localhost:${port}`
+    env.PUBLIC_BASE_URL ||
+    env.RENDER_EXTERNAL_URL ||
+    `http://localhost:${port}`
   ).replace(/\/+$/, "");
 
   return {
@@ -95,6 +98,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     openaiModel: (env.OPENAI_MODEL || "gpt-4o-mini").trim(),
     anthropicApiKey: (env.ANTHROPIC_API_KEY || "").trim(),
     anthropicModel: (env.ANTHROPIC_MODEL || "claude-3-5-haiku-latest").trim(),
+    deepgramApiKey: (env.DEEPGRAM_API_KEY || "").trim(),
     twilioAccountSid: (env.TWILIO_ACCOUNT_SID || "").trim(),
     twilioAuthToken: (env.TWILIO_AUTH_TOKEN || "").trim(),
     twilioApiKey: (env.TWILIO_API_KEY || "").trim(),
@@ -102,7 +106,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     twilioTwimlAppSid: (env.TWILIO_TWIML_APP_SID || "").trim(),
     twilioPhoneNumber: (env.TWILIO_PHONE_NUMBER || "").trim(),
     twilioValidateSignature: parseBoolean(env.TWILIO_VALIDATE_SIGNATURE, false),
-    twilioTtsProvider: (env.TWILIO_TTS_PROVIDER || "Google").trim(),
+    twilioTtsProvider: (env.TWILIO_TTS_PROVIDER || "ElevenLabs").trim(),
     twilioTranscriptionProvider: (
       env.TWILIO_TRANSCRIPTION_PROVIDER || "Deepgram"
     ).trim(),

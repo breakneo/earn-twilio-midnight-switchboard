@@ -81,6 +81,15 @@ load_keychain_secret "TWILIO_PHONE_NUMBER"   "trinity.twilio-hackathon.phone-num
 load_keychain_secret "GEMINI_API_KEY"        "trinity.google-ai-studio.free-tier"     "${KEYCHAIN_GEMINI_ACCOUNT:-}"
 load_keychain_secret "GROQ_API_KEY"          "trinity.groq.free-tier"                 "${KEYCHAIN_GROQ_ACCOUNT:-}"
 
+# Neural Web Voice credentials (Deepgram Aura-2 / Aura TTS; supports custom service/account or default Trinity Keychain item)
+DEEPGRAM_KC_SERVICE="${KEYCHAIN_DEEPGRAM_SERVICE:-trinity.deepgram.free-tier}"
+DEEPGRAM_KC_ACCOUNT="${KEYCHAIN_DEEPGRAM_ACCOUNT:-deepgram-project-bf209be9}"
+load_keychain_secret "DEEPGRAM_API_KEY"      "${DEEPGRAM_KC_SERVICE}"                 "${DEEPGRAM_KC_ACCOUNT}"
+load_keychain_secret "DEEPGRAM_API_KEY"      "trinity.deepgram.free-tier"             "${KEYCHAIN_DEEPGRAM_ACCOUNT:-}"
+load_keychain_secret "DEEPGRAM_API_KEY"      "trinity.deepgram.api-key"               "${KEYCHAIN_DEEPGRAM_ACCOUNT:-}"
+load_keychain_secret "DEEPGRAM_API_KEY"      "trinity.deepgram-hackathon.api-key"     "${KEYCHAIN_DEEPGRAM_ACCOUNT:-}"
+load_keychain_secret "DEEPGRAM_API_KEY"      "trinity.deepgram"                       "${KEYCHAIN_DEEPGRAM_ACCOUNT:-}"
+
 if [[ "${1:-}" == "--check" ]]; then
   for var in \
     TWILIO_ACCOUNT_SID \
@@ -91,6 +100,7 @@ if [[ "${1:-}" == "--check" ]]; then
     TWILIO_PHONE_NUMBER \
     GEMINI_API_KEY \
     GROQ_API_KEY \
+    DEEPGRAM_API_KEY \
     PUBLIC_BASE_URL; do
     if [[ -n "${!var:-}" ]]; then
       echo "${var}=configured"

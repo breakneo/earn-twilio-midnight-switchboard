@@ -16,6 +16,7 @@ import {
 import { buildConversationHistory } from "../server/llm/provider.js";
 import {
   isHarshVoice,
+  LINE_VOICE_PROFILES,
   selectVoiceForLine,
 } from "../web/src/audio/switchboardAudio.js";
 import {
@@ -199,8 +200,12 @@ describe("Oracle R1 Regressions (BUG-01 through BUG-07 & UX-01)", () => {
     const voiceXml = await voiceRes.text();
     expect(voiceRes.status).toBe(200);
     expect(voiceXml).not.toContain("welcomeGreeting=");
-    expect(voiceXml).toContain(`voice="en-US-Journey-D" ttsLanguage="en-US"`);
-    expect(voiceXml).toContain(`<Language code="en-US" ttsProvider="Google" voice="en-US-Journey-D"`);
+    expect(voiceXml).toContain(
+      `voice="pNInz6obpgDQGcFmaJgB-flash_v2_5-1.08_0.8_0.7" ttsLanguage="en-US"`
+    );
+    expect(voiceXml).toContain(
+      `<Language code="en-US" ttsProvider="ElevenLabs" voice="pNInz6obpgDQGcFmaJgB-flash_v2_5-1.08_0.8_0.7"`
+    );
 
     const elenaRes = await fetch(`${baseUrl}/twiml/outbound?sessionId=s_elena&npcId=elena`, {
       method: "POST",
@@ -208,8 +213,12 @@ describe("Oracle R1 Regressions (BUG-01 through BUG-07 & UX-01)", () => {
     const elenaXml = await elenaRes.text();
     expect(elenaRes.status).toBe(200);
     expect(elenaXml).not.toContain("welcomeGreeting=");
-    expect(elenaXml).toContain(`voice="en-AU-Neural2-C" ttsLanguage="en-AU"`);
-    expect(elenaXml).toContain(`<Language code="en-AU" ttsProvider="Google" voice="en-AU-Neural2-C"`);
+    expect(elenaXml).toContain(
+      `voice="EXAVITQu4vr4xnSDxMaL-flash_v2_5-1.0_0.9_0.8" ttsLanguage="en-AU"`
+    );
+    expect(elenaXml).toContain(
+      `<Language code="en-AU" ttsProvider="ElevenLabs" voice="EXAVITQu4vr4xnSDxMaL-flash_v2_5-1.0_0.9_0.8"`
+    );
 
     const kaiRes = await fetch(`${baseUrl}/twiml/outbound?sessionId=s_kai&npcId=kai`, {
       method: "POST",
@@ -217,8 +226,25 @@ describe("Oracle R1 Regressions (BUG-01 through BUG-07 & UX-01)", () => {
     const kaiXml = await kaiRes.text();
     expect(kaiRes.status).toBe(200);
     expect(kaiXml).not.toContain("welcomeGreeting=");
-    expect(kaiXml).toContain(`voice="en-IN-Neural2-B" ttsLanguage="en-IN"`);
-    expect(kaiXml).toContain(`<Language code="en-IN" ttsProvider="Google" voice="en-IN-Neural2-B"`);
+    expect(kaiXml).toContain(
+      `voice="TX3LPaxmHKxFdv7VOQHJ-flash_v2_5-1.15_0.75_0.7" ttsLanguage="en-IN"`
+    );
+    expect(kaiXml).toContain(
+      `<Language code="en-IN" ttsProvider="ElevenLabs" voice="TX3LPaxmHKxFdv7VOQHJ-flash_v2_5-1.15_0.75_0.7"`
+    );
+
+    const o0Res = await fetch(`${baseUrl}/twiml/outbound?sessionId=s_o0&npcId=o0`, {
+      method: "POST",
+    });
+    const o0Xml = await o0Res.text();
+    expect(o0Res.status).toBe(200);
+    expect(o0Xml).not.toContain("welcomeGreeting=");
+    expect(o0Xml).toContain(
+      `voice="JBFqnCBsd6RMkjVDRZzb-flash_v2_5-0.9_0.95_0.85" ttsLanguage="en-GB"`
+    );
+    expect(o0Xml).toContain(
+      `<Language code="en-GB" ttsProvider="ElevenLabs" voice="JBFqnCBsd6RMkjVDRZzb-flash_v2_5-0.9_0.95_0.85"`
+    );
 
     // Verify WS setup for Twilio call (initialLine=2 Elena): emits language frame BEFORE text, strictly 1 greeting
     const wsMsgs: Array<Record<string, unknown>> = [];
@@ -337,6 +363,14 @@ describe("Oracle R1 Regressions (BUG-01 through BUG-07 & UX-01)", () => {
     const picked = ([1, 2, 3, 4] as const).map((l) => selectVoiceForLine(l, mockMacVoices)?.name);
     expect(picked.every((n) => n && !isHarshVoice(n))).toBe(true);
     expect(new Set(picked).size).toBe(4);
+
+    // Fallback browser voice rates/pitches stay natural (no distorted pitch shifting)
+    for (const line of [1, 2, 3, 4] as const) {
+      expect(LINE_VOICE_PROFILES[line].pitch).toBeGreaterThanOrEqual(0.95);
+      expect(LINE_VOICE_PROFILES[line].pitch).toBeLessThanOrEqual(1.05);
+      expect(LINE_VOICE_PROFILES[line].rate).toBeGreaterThanOrEqual(0.98);
+      expect(LINE_VOICE_PROFILES[line].rate).toBeLessThanOrEqual(1.06);
+    }
   });
 
   it("[BUG-05] clears DTMF buffer on direct PatchBay switch_line instead of swallowing digits", async () => {
