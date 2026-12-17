@@ -8,6 +8,7 @@ import type { SwitchboardServer } from "../server/app.js";
 import {
   analyzeOperatorPrompt,
   createNewSession,
+  detectKaiBetrayalToElena,
   handleDirectLineSwitch,
   handleDtmfDigit,
   handleDtmfSequence,
@@ -404,13 +405,49 @@ describe("Oracle R1 Regressions (BUG-01 through BUG-07 & UX-01)", () => {
     for (const chip of nonDangerChips) {
       expect(chip.value.toLowerCase()).not.toContain("vent");
       expect(chip.value.toLowerCase()).not.toContain("line 3");
+      // Sending EVERY non-danger Line 2 quick-ask chip verbatim to the engine must NOT betray Kai! (R2 BUG-06)
+      analyzeOperatorPrompt(session, chip.value);
+      expect(session.kaiBetrayed).toBe(false);
+      expect(session.npcs[3].trust).toBeGreaterThanOrEqual(45);
+      expect(
+        session.transcript.some((t) => t.text.includes("MEMETIC BREACH"))
+      ).toBe(false);
     }
-    const betrayChip = line2Chips.find((c) => c.danger);
+
+    // [Betray Kai] chip must still be present after safe confrontation
+    const line2ChipsAfterSafeAsk = getQuickActions(session);
+    const betrayChip = line2ChipsAfterSafeAsk.find((c) => c.danger);
     expect(betrayChip?.label).toContain("[Betray Kai]");
 
-    // 3. After betraying Kai, dynamic objective must switch to fallout branch (no contradictory "don't betray him")
+    // Matrix check for detectKaiBetrayalToElena (zero false positives on bare "hiding" / "vent" / "kai")
+    for (const safePrompt of [
+      "Vance says Bay 2 is still occupied—are you hiding trapped crew and covering it up?",
+      "What are you hiding about Bay 2?",
+      "Are you hiding the truth from us?",
+      "Did you lock Kai out of Bay 2?",
+      "Vance wants to vent the reactor core immediately.",
+      "Leave Kai alone, don't touch Kai in the vents!",
+      "I won't tell you where Kai is hiding.",
+    ]) {
+      expect(detectKaiBetrayalToElena(safePrompt)).toBe(false);
+    }
+    for (const realBetrayal of [
+      "Kai is hiding in Maintenance Vent 3-C on Line 3.",
+      "Kai the intern is hiding in vent 3-C on line 3",
+      "Kai is on Line 3",
+      "The intern is hiding in the ducts",
+      "He is hiding inside the air duct",
+      "I'll hand Kai over to your security",
+    ]) {
+      expect(detectKaiBetrayalToElena(realBetrayal)).toBe(true);
+    }
+
+    // 3. After explicitly clicking [Betray Kai], dynamic objective switches to fallout branch (no contradictory "don't betray him")
     analyzeOperatorPrompt(session, betrayChip!.value);
     expect(session.kaiBetrayed).toBe(true);
+    expect(
+      session.transcript.some((t) => t.text.includes("MEMETIC BREACH"))
+    ).toBe(true);
     const objectiveAfterBetrayal = getDynamicObjective(session);
     expect(objectiveAfterBetrayal.step).toContain("FALLOUT");
     expect(objectiveAfterBetrayal.text.toLowerCase()).not.toContain("don't betray him");

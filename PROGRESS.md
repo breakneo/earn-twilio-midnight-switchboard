@@ -102,6 +102,16 @@
 - `npm run build` — server + Vite production bundle succeeded cleanly.
 - Muted headless Chromium E2E (`--mute-audio` + silenced `speechSynthesis` spy, 36 assertions passed, 0 console/page errors): verified `390×844` mobile modal geometry (`top >= 0`, zero name truncation), 0-investigation `742#` lock, PatchBay buffer clear, monotonic clock, 4 distinct natural voices with zero Eloquence/cross-line bleed, post-ending follow-up conversation + line switch, E.164 inline validation, standby keypad pickup, and TwiML voice/language alignment.
 
+### M2.2 Oracle R2 Follow-Up Resolution (Completed — Ready for R3 Re-Verification)
+- **`[BUG-06 | P1]` Tightened Line 2 Betrayal Detection (`server/game/engine.ts`, `tests/oracleR1Regressions.test.ts`)**
+  - Extracted `detectKaiBetrayalToElena(rawPrompt)` removing bare `hiding` and bare `vent` matches so confronting Elena with `"Vance says Bay 2 is still occupied—are you hiding trapped crew and covering it up?"` (or `"What are you hiding?"` / `"Did you lock Kai out?"`) NEVER triggers `[MEMETIC BREACH]` or drops Kai's trust, while explicit betrayal / vent 3-C / Line 3 location leaks still trigger betrayal cleanly.
+  - Added unit regression matrix + real-browser E2E assertions verifying safe confrontation keeps `kaiBetrayed === false`, `kai.trust >= 45`, and `[Betray Kai]` visible, and clicking `[Betray Kai]` transitions cleanly to `FALLOUT BRANCH`.
+- **`[BUG-R2-01 | P2]` Eliminated Mobile `390×844` Outcome Modal Header Overlap (`web/src/components/MissionOutcomeModal.tsx`)**
+  - Replaced absolute-positioned close `X` button with a flex header (`flex items-start justify-between gap-3`, title `min-w-0 flex-1`, close button `shrink-0`) guaranteeing zero bounding-box overlap between `STATION 9 INCIDENT REPORT` / headline and the close button at any viewport width.
+- **Verification Evidence (All Exit Code `0`)**:
+  - `npx tsc --noEmit` (`0` errors), `npm test` (**8 files, 29 tests passed**), `npm run build` (clean server + Vite bundle).
+  - Muted headless Chromium E2E (**45/45 assertions passed**, 0 console/page errors), including Line 2 safe confrontation vs `[Betray Kai]` flow and `390×844` `getBoundingClientRect()` zero-overlap verification.
+
 ### Remaining (M2.5 / Submission)
 - [ ] Once Trust Hub individual verification clears and US virtual number is added to Keychain (`trinity.twilio-hackathon.phone-number`), run `PUBLIC_BASE_URL=https://<tunnel> npm run twilio:sync-webhooks` to bind PSTN + TwiML App in 10 seconds.
 - [ ] Run end-to-end live phone call + browser WebRTC callback test over HTTPS tunnel and record 3-minute English Demo video for Devpost submission.

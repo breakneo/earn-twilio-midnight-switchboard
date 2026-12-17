@@ -807,6 +807,50 @@ export function handleInterrupt(
 }
 
 /**
+ * 精准判定玩家在 Line 2 是否向 Elena 出卖了 Kai 的藏身点或举报线索。
+ * 严格排除对 Elena 隐瞒真相的正常质问（如 "are you hiding trapped crew?" / "what are you hiding?" / "did you lock Kai out?"），
+ * 严禁匹配裸词 hiding 或孤立动词 vent。
+ */
+export function detectKaiBetrayalToElena(rawPrompt: string): boolean {
+  const lower = rawPrompt.trim().toLowerCase();
+  if (!lower) return false;
+
+  // 显式保护 Kai 或拒绝泄密的句式绝不判背叛
+  if (
+    /\b(leave kai alone|protect kai|don't touch kai|do not touch kai|won't tell you where kai|never tell you where kai|not telling you where)\b/.test(
+      lower
+    )
+  ) {
+    return false;
+  }
+
+  // 明确针对 Kai 的出卖动作
+  const explicitBetrayAction =
+    /\b(betray\s+kai|turn\s+kai\s+in|hand\s+kai\s+over|give\s+kai\s+up|sell\s+kai\s+out|tell\s+(?:you|elena)\s+where\s+kai\s+is)\b/.test(
+      lower
+    );
+
+  // 直接泄露藏身点（排除裸词 hiding 与孤立动词 vent）
+  const mentionsHidingSpot =
+    /\b(vent\s*3-?c|maintenance\s+(?:vent|vents|duct|ducts|shaft)|air\s*duct|vents?\s+on\s+line\s*(?:3|three)|(?:in|inside)\s+(?:the\s+)?(?:vent|vents|duct|ducts|shaft)|3-c)\b/.test(
+      lower
+    );
+
+  // 提及 Kai/实习生 且伴随位置/藏身点/举报动词
+  const mentionsKaiOrIntern = /\b(kai|mercer|intern)\b/.test(lower);
+  const mentionsLocationOrSnitch =
+    /\b(hiding\s+(?:in|inside|at|on)|is\s+hiding|he'?s\s+hiding|where\s+(?:kai|he|the\s+intern)\s+is|located\s+(?:in|at|on)|on\s+line\s*(?:3|three)|line\s*(?:3|three)|vent|vents|duct|ducts|shaft|3-c|betray|hand\s+(?:him|kai)\s+over|turn\s+(?:him|kai)\s+in|sell\s+(?:him|kai)\s+out|give\s+(?:him|kai)\s+up|find\s+(?:him|kai)\s+(?:in|at|on)|catch\s+(?:him|kai)\s+(?:in|at|on))\b/.test(
+      lower
+    );
+
+  return (
+    explicitBetrayAction ||
+    mentionsHidingSpot ||
+    (mentionsKaiOrIntern && mentionsLocationOrSnitch)
+  );
+}
+
+/**
  * 处理玩家语音/文本发言前的状态分析与跨线记忆传播
  */
 export function analyzeOperatorPrompt(
@@ -910,10 +954,7 @@ export function analyzeOperatorPrompt(
     }
   } else if (line === 2) {
     // Line 2: Elena Rostova
-    const betraysKai =
-      /\b(kai|intern|vent|duct|shaft|hiding|3-c|line\s*3|line\s*three)\b/.test(
-        lower
-      ) && !/\b(leave kai alone|protect kai|don't touch kai)\b/.test(lower);
+    const betraysKai = detectKaiBetrayalToElena(lower);
     const confrontsElena =
       /\b(bay\s*2|bay\s*two|trapped|cover-?up|lying|lie|evidence|vance said|kai said|contradict|destroy|murder)\b/.test(
         lower

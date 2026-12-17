@@ -80,36 +80,41 @@ export function MissionOutcomeModal({
       <div
         className={`metal-panel rounded-xl max-w-xl w-full my-auto max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain p-4 sm:p-6 border-2 ${meta.borderClass} shadow-[0_0_50px_rgba(0,0,0,0.85)] relative`}
       >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Inspect console transcript"
-          className="absolute top-4 right-4 p-1.5 rounded bg-[#181e26] hover:bg-[#242c37] border border-[#323e4d] text-[#9fb0c2] hover:text-white cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
-
-        {/* 顶部报告头 */}
-        <div className="flex items-center gap-3">
-          <div className="h-11 w-11 rounded-lg bg-[#0d1217] border border-[#2e3947] flex items-center justify-center shrink-0">
-            {meta.icon === "save" ? (
-              <CheckCircle2 className="w-6 h-6 text-[#39ff88]" />
-            ) : meta.icon === "truth" ? (
-              <Sparkles className="w-6 h-6 text-[#38bdf8]" />
-            ) : (
-              <ShieldAlert className="w-6 h-6 text-[#f5a623]" />
-            )}
-          </div>
-          <div>
-            <div className="text-[10px] font-bold tracking-[0.2em] text-[#95a4b3]">
-              STATION 9 INCIDENT REPORT · {meta.badge}
+        {/* 顶部报告头 + 右侧独立关闭按钮（弹性布局彻底杜绝窄屏文字与 X 按钮重叠） */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <div className="h-11 w-11 rounded-lg bg-[#0d1217] border border-[#2e3947] flex items-center justify-center shrink-0 mt-0.5">
+              {meta.icon === "save" ? (
+                <CheckCircle2 className="w-6 h-6 text-[#39ff88]" />
+              ) : meta.icon === "truth" ? (
+                <Sparkles className="w-6 h-6 text-[#38bdf8]" />
+              ) : (
+                <ShieldAlert className="w-6 h-6 text-[#f5a623]" />
+              )}
             </div>
-            <h2
-              className={`font-display text-2xl md:text-3xl font-bold tracking-[0.12em] mt-0.5 ${meta.accentClass}`}
-            >
-              {meta.headline}
-            </h2>
+            <div className="min-w-0 flex-1">
+              <div
+                data-testid="outcome-report-badge"
+                className="text-[10px] font-bold tracking-[0.16em] sm:tracking-[0.2em] text-[#95a4b3] leading-snug break-words"
+              >
+                STATION 9 INCIDENT REPORT · {meta.badge}
+              </div>
+              <h2
+                className={`font-display text-xl sm:text-2xl md:text-3xl font-bold tracking-[0.12em] mt-0.5 leading-tight ${meta.accentClass}`}
+              >
+                {meta.headline}
+              </h2>
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Inspect console transcript"
+            className="shrink-0 p-1.5 rounded bg-[#181e26] hover:bg-[#242c37] border border-[#323e4d] text-[#9fb0c2] hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
         {/* 命运揭晓 */}
