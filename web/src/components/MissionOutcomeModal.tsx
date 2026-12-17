@@ -76,9 +76,9 @@ export function MissionOutcomeModal({
   const unlockedClues = session.clues.filter((c) => c.unlocked).length;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start sm:items-center justify-center overflow-y-auto overscroll-contain p-3 sm:p-6">
       <div
-        className={`metal-panel rounded-xl max-w-xl w-full p-6 border-2 ${meta.borderClass} shadow-[0_0_50px_rgba(0,0,0,0.85)] relative`}
+        className={`metal-panel rounded-xl max-w-xl w-full my-auto max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain p-4 sm:p-6 border-2 ${meta.borderClass} shadow-[0_0_50px_rgba(0,0,0,0.85)] relative`}
       >
         <button
           type="button"
@@ -125,7 +125,7 @@ export function MissionOutcomeModal({
           </span>
         </div>
 
-        <div className="mt-2 grid grid-cols-2 gap-2">
+        <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
           {([1, 2, 3, 4] as LineId[]).map((lineId) => {
             const npc = session.npcs[lineId];
             return (
@@ -133,8 +133,8 @@ export function MissionOutcomeModal({
                 key={lineId}
                 className="rounded-md bg-[#0e1318] border border-[#242e3a] px-3 py-2 flex items-center justify-between gap-2 text-xs"
               >
-                <div className="truncate">
-                  <div className="font-display font-bold text-[#eef3f7] truncate">
+                <div className="min-w-0">
+                  <div className="font-display font-bold text-[#eef3f7] break-words sm:truncate">
                     L{lineId} · {npc.name}
                   </div>
                   <div className="text-[10px] text-[#8393a3]">
@@ -157,7 +157,7 @@ export function MissionOutcomeModal({
             className="flex items-center justify-center gap-2 py-3 px-4 rounded-lg bg-[#f5a623] hover:bg-[#ffba42] text-[#11151a] font-display text-xs font-bold tracking-[0.14em] cursor-pointer transition shadow-[0_0_20px_rgba(245,166,35,0.28)]"
           >
             <PhoneIncoming className="w-4 h-4" />
-            HEAR NPC CALLBACK
+            ANSWER FOLLOW-UP CALL
           </button>
           <button
             type="button"

@@ -19,10 +19,78 @@ const DTMF_FREQS: Record<string, [number, number]> = {
 };
 
 /**
- * 过滤 macOS/浏览器中刺耳的恶搞/机械变声器声线，保证 4 位角色听感自然清晰
+ * 过滤 macOS/浏览器中刺耳的恶搞/机械变声器声线（含全套 Apple Eloquence 卡通机械音），保证 4 位角色听感自然清晰
  */
-const HARSH_VOICE_DENYLIST =
-  /zarvox|trinoids|bells|boing|bubbles|cellos|bad news|good news|organ|whisper|albert|fred|jester|wobble|ralph|junior|kathy|superstar|bahh|deranged|hysterical|princess/i;
+export const HARSH_VOICE_DENYLIST =
+  /zarvox|trinoids|bells|boing|bubbles|cellos|bad news|good news|organ|whisper|albert|fred|jester|wobble|ralph|junior|kathy|superstar|bahh|deranged|hysterical|princess|eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley/i;
+
+export interface VoiceCandidateLike {
+  name: string;
+  lang: string;
+  localService?: boolean;
+}
+
+export function isHarshVoice(name: string): boolean {
+  return HARSH_VOICE_DENYLIST.test(name);
+}
+
+export function filterAndRankEnglishVoices<T extends VoiceCandidateLike>(
+  voices: readonly T[]
+): T[] {
+  const english = voices.filter(
+    (v) => v.lang.toLowerCase().startsWith("en") && !isHarshVoice(v.name)
+  );
+
+  return [...english].sort((a, b) => {
+    const score = (v: VoiceCandidateLike): number => {
+      let s = 0;
+      if (/premium|enhanced|natural|neural/i.test(v.name)) s += 40;
+      if (/google|microsoft|apple/i.test(v.name)) s += 20;
+      if (/en-us|en-gb|en-au/i.test(v.lang)) s += 10;
+      if (!v.localService) s += 5;
+      return s;
+    };
+    return score(b) - score(a);
+  });
+}
+
+export function selectVoiceForLine<T extends VoiceCandidateLike>(
+  lineId: LineId,
+  rawVoices: readonly T[]
+): T | null {
+  const voices = filterAndRankEnglishVoices(rawVoices);
+  if (voices.length === 0) return null;
+
+  const assigned = new Map<LineId, T>();
+  const usedNames = new Set<string>();
+
+  for (const id of [1, 2, 3, 4] as LineId[]) {
+    const profile = LINE_VOICE_PROFILES[id];
+    let chosen: T | undefined;
+
+    for (const pattern of profile.preferredPatterns) {
+      chosen = voices.find(
+        (v) =>
+          !usedNames.has(v.name) &&
+          (pattern.test(v.name) || pattern.test(v.lang))
+      );
+      if (chosen) break;
+    }
+
+    if (!chosen) {
+      chosen =
+        voices.find((v) => !usedNames.has(v.name)) ||
+        voices[(id - 1) % voices.length];
+    }
+
+    if (chosen) {
+      assigned.set(id, chosen);
+      usedNames.add(chosen.name);
+    }
+  }
+
+  return assigned.get(lineId) || voices[0] || null;
+}
 
 const LINE_VOICE_PROFILES: Record<
   LineId,
@@ -122,57 +190,11 @@ class SwitchboardAudioEngine {
       this.cachedVoices = raw;
     }
 
-    const english = this.cachedVoices.filter(
-      (v) =>
-        v.lang.toLowerCase().startsWith("en") && !HARSH_VOICE_DENYLIST.test(v.name)
-    );
-
-    // 优先将 Enhanced / Premium / Natural / Google / Microsoft 优质声线排前
-    return english.sort((a, b) => {
-      const score = (v: SpeechSynthesisVoice): number => {
-        let s = 0;
-        if (/premium|enhanced|natural|neural/i.test(v.name)) s += 40;
-        if (/google|microsoft|apple/i.test(v.name)) s += 20;
-        if (/en-us|en-gb|en-au/i.test(v.lang)) s += 10;
-        if (!v.localService) s += 5;
-        return s;
-      };
-      return score(b) - score(a);
-    });
+    return filterAndRankEnglishVoices(this.cachedVoices);
   }
 
   private pickVoiceForLine(lineId: LineId): SpeechSynthesisVoice | null {
-    const voices = this.getNaturalEnglishVoices();
-    if (voices.length === 0) return null;
-
-    // 逐线路分配尽量互不重复的高质量自然英文声线
-    const assigned = new Map<LineId, SpeechSynthesisVoice>();
-    const usedNames = new Set<string>();
-
-    for (const id of [1, 2, 3, 4] as LineId[]) {
-      const profile = LINE_VOICE_PROFILES[id];
-      let chosen: SpeechSynthesisVoice | undefined;
-
-      for (const pattern of profile.preferredPatterns) {
-        chosen = voices.find(
-          (v) =>
-            !usedNames.has(v.name) &&
-            (pattern.test(v.name) || pattern.test(v.lang))
-        );
-        if (chosen) break;
-      }
-
-      if (!chosen) {
-        chosen = voices.find((v) => !usedNames.has(v.name)) || voices[(id - 1) % voices.length];
-      }
-
-      if (chosen) {
-        assigned.set(id, chosen);
-        usedNames.add(chosen.name);
-      }
-    }
-
-    return assigned.get(lineId) || voices[0] || null;
+    return selectVoiceForLine(lineId, this.getNaturalEnglishVoices());
   }
 
   setMuted(muted: boolean): void {

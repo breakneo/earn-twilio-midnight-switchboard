@@ -26,6 +26,8 @@ interface DossierDrawerProps {
   onResetShift: () => Promise<void>;
 }
 
+const E164_PHONE_REGEX = /^\+[1-9]\d{6,14}$/;
+
 export function DossierDrawer({
   clues,
   pendingCallback,
@@ -38,16 +40,53 @@ export function DossierDrawer({
   onResetShift,
 }: DossierDrawerProps) {
   const [phoneInput, setPhoneInput] = useState("");
+  const [phoneTouched, setPhoneTouched] = useState(false);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
   const [dispatching, setDispatching] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const unlockedCount = clues.filter((c) => c.unlocked).length;
 
+  const validatePhoneValue = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (!E164_PHONE_REGEX.test(trimmed)) {
+      return "Enter a valid E.164 phone number starting with + and country code (e.g. +14155550199).";
+    }
+    return null;
+  };
+
+  const handlePhoneChange = (next: string) => {
+    setPhoneInput(next);
+    if (phoneTouched || phoneError) {
+      setPhoneError(validatePhoneValue(next));
+    }
+  };
+
+  const handlePhoneBlur = () => {
+    if (!phoneInput.trim()) {
+      setPhoneTouched(false);
+      setPhoneError(null);
+      return;
+    }
+    setPhoneTouched(true);
+    setPhoneError(validatePhoneValue(phoneInput));
+  };
+
   const handlePhoneDispatch = async (e: FormEvent) => {
     e.preventDefault();
+    const trimmed = phoneInput.trim();
+    if (!trimmed) return;
+    setPhoneTouched(true);
+    const err = validatePhoneValue(trimmed);
+    if (err) {
+      setPhoneError(err);
+      return;
+    }
+    setPhoneError(null);
     setDispatching(true);
     try {
-      await onTriggerCallback(phoneInput.trim() || undefined, false);
+      await onTriggerCallback(trimmed, false);
     } finally {
       setDispatching(false);
     }
@@ -144,7 +183,7 @@ export function DossierDrawer({
           </div>
         )}
 
-        <form onSubmit={handlePhoneDispatch} className="space-y-2">
+        <form onSubmit={handlePhoneDispatch} noValidate className="space-y-2">
           <button
             type="button"
             disabled={dispatching}
@@ -154,21 +193,53 @@ export function DossierDrawer({
             Test Incoming Callback
           </button>
 
-          <div className="flex gap-1.5">
-            <input
-              type="tel"
-              value={phoneInput}
-              onChange={(e) => setPhoneInput(e.target.value)}
-              placeholder="+14155550199"
-              className="flex-1 min-w-0 bg-[#090c0f] border border-[#2b3542] focus:border-[#f5a623] focus:outline-none rounded px-2.5 py-1.5 text-xs text-[#e8eff6] placeholder:text-[#5b6978]"
-            />
-            <button
-              type="submit"
-              disabled={dispatching || !phoneInput.trim()}
-              className="px-3 py-1.5 rounded bg-[#f5a623] hover:bg-[#ffba42] text-[#111418] font-display text-[11px] font-bold tracking-[0.08em] cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+          <div>
+            <div
+              id="callback-phone-hint"
+              className="text-[10px] text-[#7c8c9c] mb-1"
             >
-              Call My Phone
-            </button>
+              International format (E.164): +14155550199
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                pattern="^\+[1-9]\d{6,14}$"
+                value={phoneInput}
+                onChange={(e) => handlePhoneChange(e.target.value)}
+                onBlur={handlePhoneBlur}
+                aria-label="Phone number for callback"
+                aria-invalid={phoneError ? "true" : "false"}
+                aria-describedby={
+                  phoneError
+                    ? "callback-phone-hint callback-phone-error"
+                    : "callback-phone-hint"
+                }
+                placeholder="+14155550199"
+                className={`flex-1 min-w-0 bg-[#090c0f] border focus:outline-none rounded px-2.5 py-1.5 text-xs text-[#e8eff6] placeholder:text-[#5b6978] ${
+                  phoneError
+                    ? "border-[#ff5a4f] focus:border-[#ff5a4f]"
+                    : "border-[#2b3542] focus:border-[#f5a623]"
+                }`}
+              />
+              <button
+                type="submit"
+                disabled={dispatching || !phoneInput.trim()}
+                className="px-3 py-1.5 rounded bg-[#f5a623] hover:bg-[#ffba42] text-[#111418] font-display text-[11px] font-bold tracking-[0.08em] cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+              >
+                Call My Phone
+              </button>
+            </div>
+            {phoneError && (
+              <p
+                id="callback-phone-error"
+                role="alert"
+                className="mt-1.5 rounded px-2 py-1 text-[11px] bg-[#261414] border border-[#ff3b30]/50 text-[#ffb0aa]"
+              >
+                {phoneError}
+              </p>
+            )}
           </div>
         </form>
 

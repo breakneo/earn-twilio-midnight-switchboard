@@ -67,7 +67,7 @@ export function App() {
       sb.pickUp({ initialLine: lineId });
       return;
     }
-    sb.sendDtmf(String(lineId));
+    sb.switchLine(lineId);
   };
 
   const handleHearOutcomeCallback = () => {
@@ -105,6 +105,7 @@ export function App() {
             activeLine={sb.session.activeLine}
             inCall={sb.inCall}
             highlightLine4={hasReadyCode}
+            hasEnding={Boolean(sb.session.ending)}
             onSelectLine={handleSelectLine}
           />
         </div>
@@ -116,13 +117,16 @@ export function App() {
             activeLine={sb.session.activeLine}
             inCall={sb.inCall}
             isSpeaking={sb.isSpeaking}
+            isThinking={sb.isThinking}
             isListening={sb.isListening}
             speechSupported={sb.speechSupported}
             dtmfBuffer={sb.session.dtmfBuffer}
-            transcript={sb.session.transcript}
+            transcript={sb.displayTranscript}
             streamingText={sb.streamingText}
+            streamingLineId={sb.streamingLineId}
             onSendPrompt={sb.sendPrompt}
             onSendDtmf={sb.sendDtmf}
+            onSwitchLine={sb.switchLine}
             onDialSequence={sb.dialSequence}
             onInterrupt={sb.sendInterrupt}
             onToggleListening={sb.toggleListening}

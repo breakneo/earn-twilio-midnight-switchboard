@@ -15,6 +15,7 @@ import {
   appendTranscript,
   applyLlmStateDelta,
   createNewSession,
+  handleDirectLineSwitch,
   handleDtmfSequence,
   handleInterrupt,
   planCallbackOnDisconnect,
@@ -72,13 +73,14 @@ export class TelemetryHub {
 }
 
 interface RelayInboundMessage {
-  type: "setup" | "prompt" | "dtmf" | "interrupt" | "error" | string;
+  type: "setup" | "prompt" | "dtmf" | "switch_line" | "interrupt" | "error" | string;
   callSid?: string;
   sessionId?: string;
   from?: string;
   to?: string;
   voicePrompt?: string;
   digit?: string;
+  lineId?: number;
   utteranceUntilInterrupt?: string;
   durationUntilInterruptMs?: number;
   description?: string;
@@ -103,6 +105,7 @@ export function attachConversationRelaySocket(
 ): void {
   let session: SessionState | null = null;
   let activeTurnGeneration = 0;
+  let isLocalConsole = false;
 
   const emitTelemetry = (
     type: TelemetryEvent["type"],
@@ -132,13 +135,14 @@ export function attachConversationRelaySocket(
   const sendRelayLanguageAndVoiceConfig = (targetSession: SessionState): void => {
     const activeNpc = targetSession.npcs[targetSession.activeLine];
     const profile = NPC_PROFILES[targetSession.activeLine];
+    store.save(targetSession);
     // 标准 Twilio ConversationRelay 动态语言与声线切换消息
     sendJson(ws, {
       type: "language",
       ttsLanguage: profile.ttsLanguage,
       transcriptionLanguage: "en-US",
     });
-    // 伴随台/增强遥测同步当前声线与打断模式
+    // 伴随台/增强遥测先于语音推流同步当前线路、声线与打断模式，彻底杜绝切线串声
     emitTelemetry("state_sync", {
       session: targetSession,
       relayConfig: {
@@ -148,6 +152,27 @@ export function attachConversationRelaySocket(
         interruptible: activeNpc.interruptible,
       },
     });
+  };
+
+  const buildRelayTextFrame = (
+    lineId: LineId,
+    ttsLanguage: string,
+    token: string,
+    last: boolean,
+    interruptible: boolean
+  ): Record<string, unknown> => {
+    const frame: Record<string, unknown> = {
+      type: "text",
+      token,
+      lang: ttsLanguage,
+      last,
+      interruptible,
+    };
+    // 本地浏览器控制台额外携带显式 lineId，彻底消除跨 WebSocket 竞态串声；Twilio 真电话严格保持标准字段
+    if (isLocalConsole) {
+      frame.lineId = lineId;
+    }
+    return frame;
   };
 
   const streamTextToRelay = async (
@@ -166,13 +191,16 @@ export function attachConversationRelaySocket(
       }
       const token = words.slice(i, i + 4).join("");
       if (!token) continue;
-      sendJson(ws, {
-        type: "text",
-        token,
-        lang: profile.ttsLanguage,
-        last: false,
-        interruptible: allowVoiceInterrupt,
-      });
+      sendJson(
+        ws,
+        buildRelayTextFrame(
+          activeNpc.lineId,
+          profile.ttsLanguage,
+          token,
+          false,
+          allowVoiceInterrupt
+        )
+      );
       emitTelemetry("token_chunk", {
         lineId: activeNpc.lineId,
         npcId: activeNpc.npcId,
@@ -183,13 +211,16 @@ export function attachConversationRelaySocket(
 
     if (generation !== activeTurnGeneration) return;
 
-    sendJson(ws, {
-      type: "text",
-      token: "",
-      lang: profile.ttsLanguage,
-      last: true,
-      interruptible: allowVoiceInterrupt,
-    });
+    sendJson(
+      ws,
+      buildRelayTextFrame(
+        activeNpc.lineId,
+        profile.ttsLanguage,
+        "",
+        true,
+        allowVoiceInterrupt
+      )
+    );
     emitTelemetry("token_chunk", {
       lineId: activeNpc.lineId,
       npcId: activeNpc.npcId,
@@ -249,6 +280,10 @@ export function attachConversationRelaySocket(
     if (msg.type === "setup") {
       const current = ensureSession(msg);
       const custom = msg.customParameters || {};
+      isLocalConsole =
+        custom.clientMode === "local" ||
+        (msg.from || "").startsWith("web:") ||
+        (msg.callSid || "").startsWith("ST9_");
       const isCallback = custom.callback === "true";
       const requestedNpcId = custom.npcId as NpcId | undefined;
       const requestedLineRaw = Number(custom.initialLine);
@@ -279,8 +314,10 @@ export function attachConversationRelaySocket(
       });
       emitTelemetry("transcript", { entry: connEntry });
 
-      const greeting =
-        isCallback && current.pendingCallback
+      const customOpeningLine = (custom.openingLine || "").trim();
+      const greeting = customOpeningLine
+        ? customOpeningLine
+        : isCallback && current.pendingCallback
           ? current.pendingCallback.openingLine
           : current.callCount > 1 && current.pendingCallback
             ? current.pendingCallback.openingLine
@@ -290,6 +327,9 @@ export function attachConversationRelaySocket(
         current.pendingCallback.triggered = true;
       }
 
+      // 务必先同步角色语言与 state_sync，再流式单次播报开场白（消除双重开场白与开场串声）
+      sendRelayLanguageAndVoiceConfig(current);
+
       const gen = ++activeTurnGeneration;
       await streamTextToRelay(current, greeting, gen);
       syncState();
@@ -297,6 +337,24 @@ export function attachConversationRelaySocket(
     }
 
     const current = ensureSession(msg);
+
+    if (msg.type === "switch_line") {
+      const targetLine = Number(msg.lineId);
+      if (![1, 2, 3, 4].includes(targetLine)) return;
+
+      activeTurnGeneration += 1;
+      const gen = activeTurnGeneration;
+      const mutation = handleDirectLineSwitch(current, targetLine as LineId);
+      broadcastMutationEvents(mutation);
+      sendRelayLanguageAndVoiceConfig(current);
+
+      if (mutation.spokenResponse) {
+        await streamTextToRelay(current, mutation.spokenResponse, gen);
+      }
+
+      syncState();
+      return;
+    }
 
     if (msg.type === "interrupt") {
       activeTurnGeneration += 1;
@@ -350,6 +408,8 @@ export function attachConversationRelaySocket(
       }
 
       if (mutation.shouldCallLlm) {
+        // 先同步玩家发言与状态变更到伴随台，避免慢模型首字期间画面滞后
+        syncState();
         const activeNpc = current.npcs[current.activeLine];
         const profile = NPC_PROFILES[current.activeLine];
         const allowVoiceInterrupt = activeNpc.interruptible !== "dtmf";
@@ -361,13 +421,16 @@ export function attachConversationRelaySocket(
           userPrompt: voicePrompt,
           onToken: (token) => {
             if (gen !== activeTurnGeneration) return;
-            sendJson(ws, {
-              type: "text",
-              token,
-              lang: profile.ttsLanguage,
-              last: false,
-              interruptible: allowVoiceInterrupt,
-            });
+            sendJson(
+              ws,
+              buildRelayTextFrame(
+                activeNpc.lineId,
+                profile.ttsLanguage,
+                token,
+                false,
+                allowVoiceInterrupt
+              )
+            );
             emitTelemetry("token_chunk", {
               lineId: activeNpc.lineId,
               npcId: activeNpc.npcId,
@@ -378,13 +441,16 @@ export function attachConversationRelaySocket(
         });
 
         if (gen === activeTurnGeneration) {
-          sendJson(ws, {
-            type: "text",
-            token: "",
-            lang: profile.ttsLanguage,
-            last: true,
-            interruptible: allowVoiceInterrupt,
-          });
+          sendJson(
+            ws,
+            buildRelayTextFrame(
+              activeNpc.lineId,
+              profile.ttsLanguage,
+              "",
+              true,
+              allowVoiceInterrupt
+            )
+          );
           emitTelemetry("token_chunk", {
             lineId: activeNpc.lineId,
             npcId: activeNpc.npcId,

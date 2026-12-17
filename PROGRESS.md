@@ -69,6 +69,39 @@
   - Verified `GET /`, `GET /api/health` (zero leaked secrets), `POST /api/voice-token`, `POST /twiml/voice`, and full `WS /ws/conversation-relay` flow (`setup -> prompt [live Gemini] -> dtmf(2) [en-AU voice switch] -> interrupt -> dtmf(742#) -> disconnect -> persisted kai callback`).
   - Verified built UI in muted headless Chromium (`--mute-audio` + silenced `speechSynthesis`): intro modal rendered, `ANSWER EMERGENCY CALL` connected, Line 2 patched cleanly, 0 console/page errors, 0 fourth-wall banned terms (`AI`/`LLM`/`WebSocket`/`Mock`/`Simulator`).
 
+### M2.1 Oracle R1 Defect Resolution (Completed — Ready for R2 Re-Verification)
+- **`[BUG-01 | P1]` Post-Ending Callback Interactivity & Fourth-Wall Cleanup (`server/game/engine.ts`, `server/llm/provider.ts`, `web/src/components/MissionOutcomeModal.tsx`, `web/src/components/SwitchboardDeck.tsx`)**
+  - Enabled full free-form conversation (Gemini / Groq / scripted epilogue prompts & replies) and live line switching (`1–4` / voice switch) during post-ending follow-up callbacks while strictly locking `session.ending` against overwrite or duplicate modals.
+  - Replaced `HEAR NPC CALLBACK` with `ANSWER FOLLOW-UP CALL` and audited UI/scripts to ensure zero fourth-wall terms (`NPC`, `AI`, `LLM`, `WebSocket`, `Mock`, `Simulator`, `Chatbot`).
+- **`[BUG-02 | P1]` Single ConversationRelay Greeting & Unified 4-Voice `<Language>` Mapping (`server/game/npcs.ts`, `server/twilio/twiml.ts`, `server/twilio/conversationRelay.ts`)**
+  - Unified `voiceId`, `ttsLanguage`, and `relayVoices.google` in `NPC_PROFILES` (`en-US-Journey-D` / `en-US`, `en-AU-Neural2-C` / `en-AU`, `en-IN-Neural2-B` / `en-IN`, `en-GB-Neural2-D` / `en-GB`) so TwiML top-level attributes, `<Language>` children, WS `setup` `{ type: "language" }`, and WS `text` `lang` frames match 100%.
+  - Removed duplicate TwiML `welcomeGreeting` attribute (passing custom `openingLine` via XML-escaped `<Parameter>`) so both Twilio calls and local console stream strictly 1 greeting after `{ type: "language" }`.
+- **`[BUG-03 | P1]` Zero Cross-Line Voice Bleed & Apple Eloquence Denylist (`server/twilio/conversationRelay.ts`, `web/src/hooks/useSwitchboard.ts`, `web/src/audio/switchboardAudio.ts`)**
+  - Broadcast `state_sync` + `{ type: "language" }` before streaming speech on `setup`, `dtmf`, `switch_line`, and `prompt`, and attached explicit `lineId` on local console text frames (plus `lang` fallback) so every line switch uses the target character's voice from the first word.
+  - Expanded `HARSH_VOICE_DENYLIST` with all Apple Eloquence voices (`eddy`, `flo`, `grandma`, `grandpa`, `reed`, `rocko`, `sandy`, `shelley`).
+- **`[BUG-04 | P1]` Mobile `390×844` Modal Viewport Safety & Name Readability (`web/src/components/IntroBriefingModal.tsx`, `MissionOutcomeModal.tsx`, `IncomingCallModal.tsx`)**
+  - Converted modal overlays to `items-start sm:items-center overflow-y-auto overscroll-contain p-3 sm:p-6` with `my-auto max-h-[calc(100dvh-1.5rem)] overflow-y-auto`, eliminating top clipping (`top >= 0`) and keeping primary CTAs reachable.
+  - Changed outcome character grid to `grid-cols-1 sm:grid-cols-2` so all 4 caller names render completely without truncation on `390px` screens.
+- **`[BUG-05 | P1]` PatchBay Direct Switch & Monotonic Midnight Clock (`server/game/engine.ts`, `server/twilio/conversationRelay.ts`, `web/src/hooks/useSwitchboard.ts`, `web/src/App.tsx`)**
+  - Added dedicated `{ type: "switch_line", lineId }` protocol + `handleDirectLineSwitch` so clicking left PatchBay cards always clears `dtmfBuffer` and switches lines immediately instead of swallowing digits.
+  - Enforced monotonic countdown syncing (`Math.min(prev, session.remainingSeconds)`) within an active shift, resetting only on `New Shift` / fresh session.
+- **`[BUG-06 | P1]` Spoiler Removal, Authorization Lock & Betrayal Branch Integrity (`IntroBriefingModal.tsx`, `SwitchboardDeck.tsx`, `server/game/engine.ts`, `server/llm/provider.ts`)**
+  - Removed `742#` spoiler from `IntroBriefingModal` and O-0 empty-buffer/default prompts.
+  - Added O-0 authorization lock rejecting unverified `742#` / `000#` / `999#` codes until their corresponding clue is uncovered via gameplay investigation.
+  - Replaced covert Line 2 betrayal prompt with a safe confrontation chip plus an explicitly labeled `[Betray Kai]` warning chip, and added a dedicated `FALLOUT BRANCH` objective banner when `kaiBetrayed` is true.
+- **`[BUG-07 | P2]` Instant Optimistic Echo, Live Subtitles, Line 4 Directives Row & Isolated History (`useSwitchboard.ts`, `SwitchboardDeck.tsx`, `server/llm/provider.ts`)**
+  - Added instant optimistic operator transcript echo + pulsing responding indicator and real-time `transcript`/`token_chunk` telemetry consumption.
+  - Separated Line 4 `READY DIRECTIVES` from `QUICK ASK` so `"Why did you lock down Station 9?"` is never sliced off.
+  - Scoped `buildConversationHistory` strictly to `t.lineId === lineId` to prevent private cross-line leakage.
+- **`[UX-01]` Standby Keypad, Queued Callback Notice, Client E.164 Validation & Post-Ending Alert Cleanup (`useSwitchboard.ts`, `DossierDrawer.tsx`, `PatchBay.tsx`, `server/game/engine.ts`)**
+  - Standby keypad taps auto-answer (`1–4` patch directly to that line); in-call `Call My Phone` queues callback cleanly with explicit feedback; client-side E.164 validation prevents browser console HTTP 400 errors; triggering an ending clears all stale `RINGING` urgent alerts.
+
+### M2.1 Regression Verification Evidence (All Exit Code `0`)
+- `npx tsc --noEmit` — `0` errors.
+- `npm test` — **8 test files, 29 tests passed** (including new `tests/oracleR1Regressions.test.ts` covering `BUG-01` through `BUG-07` & `UX-01`).
+- `npm run build` — server + Vite production bundle succeeded cleanly.
+- Muted headless Chromium E2E (`--mute-audio` + silenced `speechSynthesis` spy, 36 assertions passed, 0 console/page errors): verified `390×844` mobile modal geometry (`top >= 0`, zero name truncation), 0-investigation `742#` lock, PatchBay buffer clear, monotonic clock, 4 distinct natural voices with zero Eloquence/cross-line bleed, post-ending follow-up conversation + line switch, E.164 inline validation, standby keypad pickup, and TwiML voice/language alignment.
+
 ### Remaining (M2.5 / Submission)
 - [ ] Once Trust Hub individual verification clears and US virtual number is added to Keychain (`trinity.twilio-hackathon.phone-number`), run `PUBLIC_BASE_URL=https://<tunnel> npm run twilio:sync-webhooks` to bind PSTN + TwiML App in 10 seconds.
 - [ ] Run end-to-end live phone call + browser WebRTC callback test over HTTPS tunnel and record 3-minute English Demo video for Devpost submission.

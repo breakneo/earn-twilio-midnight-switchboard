@@ -147,6 +147,33 @@ describe("ConversationRelay WS End-to-End & Session Persistence", () => {
         ((m.payload as { entry?: { kind?: string } }).entry?.kind === "interrupt")
     );
 
+    // 4.5 switch to Line 3 (Kai) & earn trust so 742# is legitimately verified
+    relayMessages.length = 0;
+    relayWs.send(JSON.stringify({ type: "dtmf", digit: "3" }));
+    await waitForMessageMatching(
+      relayMessages,
+      (m) => m.type === "language" && m.ttsLanguage === "en-IN"
+    );
+    await waitForMessageMatching(
+      relayMessages,
+      (m) => m.type === "text" && m.last === true
+    );
+
+    relayMessages.length = 0;
+    relayWs.send(
+      JSON.stringify({
+        type: "prompt",
+        voicePrompt:
+          "I trust you Kai, I am not working for Elena and I want to help save Bay 2. What is the valve reset code?",
+        lang: "en-US",
+        last: true,
+      })
+    );
+    await waitForMessageMatching(
+      relayMessages,
+      (m) => m.type === "text" && m.last === true
+    );
+
     // 5. dtmf(742#) -> triggers RESCUE_VALVE_RESET ending on O-0
     relayMessages.length = 0;
     relayWs.send(JSON.stringify({ type: "dtmf", digit: "742#" }));

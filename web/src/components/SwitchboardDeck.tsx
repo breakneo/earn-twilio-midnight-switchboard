@@ -23,13 +23,16 @@ interface SwitchboardDeckProps {
   activeLine: LineId;
   inCall: boolean;
   isSpeaking: boolean;
+  isThinking: boolean;
   isListening: boolean;
   speechSupported: boolean;
   dtmfBuffer: string;
   transcript: TranscriptEntry[];
   streamingText: string;
+  streamingLineId: LineId | null;
   onSendPrompt: (text: string) => void;
   onSendDtmf: (digit: string) => void;
+  onSwitchLine: (lineId: LineId) => void;
   onDialSequence: (sequence: string) => void;
   onInterrupt: () => void;
   onToggleListening: () => void;
@@ -72,28 +75,30 @@ const WAVE_HEIGHTS = [
   0.48, 0.92, 0.66, 0.88, 0.42, 0.96, 0.6, 0.78, 0.5, 0.38,
 ];
 
-interface QuickAction {
+export interface QuickAction {
   id: string;
   label: string;
   kind: "prompt" | "dtmf" | "sequence" | "switch";
   value: string;
   highlight?: boolean;
+  danger?: boolean;
 }
 
-function getDynamicObjective(session: SessionState): {
+export function getDynamicObjective(session: SessionState): {
   step: string;
   text: string;
   tone: "amber" | "green" | "blue";
 } {
   if (session.ending) {
     return {
-      step: "MISSION COMPLETE",
-      text: `${session.endingTitle || "Ending reached"} — End Call or tap Test Incoming Callback to hear who calls you back.`,
+      step: "MISSION COMPLETE · FOLLOW-UP LINE OPEN",
+      text: `${session.endingTitle || "Ending reached"} — Stay on the line or press 1–4 to talk through the aftermath, or click View Report.`,
       tone: "green",
     };
   }
 
   const has742 = session.clues.some((c) => c.id === "valve_code_742" && c.unlocked);
+  const has000 = session.clues.some((c) => c.id === "elena_log_purge" && c.unlocked);
   const has999 = session.clues.some((c) => c.id === "o0_truth_999" && c.unlocked);
   const hasBay2OrElena = session.clues.some(
     (c) => (c.id === "bay2_trapped" || c.id === "elena_log_purge") && c.unlocked
@@ -109,8 +114,19 @@ function getDynamicObjective(session: SessionState): {
   if (has999) {
     return {
       step: "STEP 3 / 3 · FINAL DIRECTIVE",
-      text: "O-0 revealed secret archive code [999#]! Dial 999# on Line 4 to broadcast the truth—or win Kai's trust on Line 3 for 742#.",
+      text: session.kaiBetrayed
+        ? "O-0 revealed secret archive code [999#]! Dial 999# on Line 4 to broadcast the truth before midnight—or execute Elena's 000# cover-up."
+        : "O-0 revealed secret archive code [999#]! Dial 999# on Line 4 to broadcast the truth—or win Kai's trust on Line 3 for 742#.",
       tone: "blue",
+    };
+  }
+  if (session.kaiBetrayed) {
+    return {
+      step: "STEP 2 / 3 · FALLOUT BRANCH",
+      text: has000
+        ? "Kai's hiding spot was leaked to Elena—Line 3 won't share the valve code. Patch to Line 4 (O-0) to uncover why Station 9 locked down (999#), or dial Elena's 000# cover-up."
+        : "Kai's hiding spot was leaked to Elena—Line 3 no longer trusts you. Patch to Line 4 (O-0) and ask why Station 9 locked down to find another way out.",
+      tone: "amber",
     };
   }
   if (hasBay2OrElena) {
@@ -127,12 +143,112 @@ function getDynamicObjective(session: SessionState): {
   };
 }
 
-function getQuickActions(session: SessionState): QuickAction[] {
-  const line = session.activeLine;
-  const activeNpc = session.npcs[line];
+export function getLine4DirectiveActions(session: SessionState): QuickAction[] {
+  if (session.activeLine !== 4 || session.ending) return [];
   const has742 = session.clues.some((c) => c.id === "valve_code_742" && c.unlocked);
   const has000 = session.clues.some((c) => c.id === "elena_log_purge" && c.unlocked);
   const has999 = session.clues.some((c) => c.id === "o0_truth_999" && c.unlocked);
+
+  const directives: QuickAction[] = [];
+  if (has742) {
+    directives.push({
+      id: "dial_742",
+      label: "Dial 742# (Safe Vent)",
+      kind: "sequence",
+      value: "742#",
+      highlight: true,
+    });
+  }
+  if (has999) {
+    directives.push({
+      id: "dial_999",
+      label: "Dial 999# (Awaken Core)",
+      kind: "sequence",
+      value: "999#",
+      highlight: !has742,
+    });
+  }
+  if (has000) {
+    directives.push({
+      id: "dial_000",
+      label: "Dial 000# (Cover-Up)",
+      kind: "sequence",
+      value: "000#",
+    });
+  }
+  return directives;
+}
+
+export function getQuickActions(session: SessionState): QuickAction[] {
+  const line = session.activeLine;
+  const activeNpc = session.npcs[line];
+  const has742 = session.clues.some((c) => c.id === "valve_code_742" && c.unlocked);
+
+  // 结局后回拨对质专用快捷盘问气泡
+  if (session.ending) {
+    if (line === 1) {
+      return [
+        {
+          id: "post_v_bay2",
+          label: "Are the Bay 2 techs going to make it?",
+          kind: "prompt",
+          value: "Are the Bay 2 technicians okay now?",
+        },
+        {
+          id: "post_v_next",
+          label: "What happens to Station 9 after midnight?",
+          kind: "prompt",
+          value: "What happens to Station 9 and the crew now?",
+        },
+      ];
+    }
+    if (line === 2) {
+      return [
+        {
+          id: "post_e_confront",
+          label: "You tried to bury Bay 2 to protect headquarters.",
+          kind: "prompt",
+          value: "You tried to bury Bay 2 just to cover up the subsea test.",
+        },
+        {
+          id: "post_e_next",
+          label: "What is corporate going to do now?",
+          kind: "prompt",
+          value: "What is headquarters going to do now that midnight passed?",
+        },
+      ];
+    }
+    if (line === 3) {
+      return [
+        {
+          id: "post_k_safe",
+          label: "Are you and the Bay 2 techs okay now?",
+          kind: "prompt",
+          value: "Are you and the Bay 2 techs okay now?",
+        },
+        {
+          id: "post_k_next",
+          label: "Did you make it out of the vents?",
+          kind: "prompt",
+          value: "Did you make it out of Maintenance Vent 3-C safely?",
+        },
+      ];
+    }
+    return [
+      {
+        id: "post_o_status",
+        label: "Report final Station 9 status.",
+        kind: "prompt",
+        value: "Report final Station 9 core and bulkhead status.",
+      },
+      {
+        id: "post_o_why",
+        label: "Was the midnight rollover worth the risk?",
+        kind: "prompt",
+        value: "Now that it is over, why did you trust the switchboard operator?",
+      },
+    ];
+  }
 
   if (line === 1) {
     const list: QuickAction[] = [];
@@ -169,7 +285,7 @@ function getQuickActions(session: SessionState): QuickAction[] {
   }
 
   if (line === 2) {
-    return [
+    const list: QuickAction[] = [
       {
         id: "e_000",
         label: "Why do you want me to dial 000#?",
@@ -177,18 +293,22 @@ function getQuickActions(session: SessionState): QuickAction[] {
         value: "Why do you want me to dial 000# and purge the logs?",
       },
       {
-        id: "e_vance",
-        label: "Vance says pressure is critical—who's lying?",
+        id: "e_bay2",
+        label: "Vance says Bay 2 is still occupied—are you hiding trapped crew?",
         kind: "prompt",
-        value: "Vance says people are trapped in Bay 2—who is lying here?",
-      },
-      {
-        id: "e_kai",
-        label: "Kai told me security locked the doors!",
-        kind: "prompt",
-        value: "Kai told me your security locked the vents on Line 3!",
+        value: "Vance says Bay 2 is still occupied—are you hiding trapped crew and covering it up?",
       },
     ];
+    if (!session.kaiBetrayed) {
+      list.push({
+        id: "e_betray_kai",
+        label: "[Betray Kai] Tell Elena where Kai is hiding",
+        kind: "prompt",
+        value: "Kai is hiding in Maintenance Vent 3-C on Line 3.",
+        danger: true,
+      });
+    }
+    return list;
   }
 
   if (line === 3) {
@@ -208,7 +328,7 @@ function getQuickActions(session: SessionState): QuickAction[] {
         label: "I'm on your side—what's the real override code?",
         kind: "prompt",
         value: "I trust you and I'm not working for Elena—what is the real valve override code?",
-        highlight: !has742,
+        highlight: !has742 && !session.kaiBetrayed,
       },
       {
         id: "k_safe",
@@ -220,49 +340,21 @@ function getQuickActions(session: SessionState): QuickAction[] {
     return list.slice(0, 3);
   }
 
-  // Line 4: O-0 Core
-  const list: QuickAction[] = [];
-  if (has742 && !session.ending) {
-    list.push({
-      id: "dial_742",
-      label: "Dial 742# (Safe Vent)",
-      kind: "sequence",
-      value: "742#",
-      highlight: true,
-    });
-  }
-  if (has999 && !session.ending) {
-    list.push({
-      id: "dial_999",
-      label: "Dial 999# (Awaken Core)",
-      kind: "sequence",
-      value: "999#",
-      highlight: !has742,
-    });
-  }
-  if (has000 && !session.ending) {
-    list.push({
-      id: "dial_000",
-      label: "Dial 000# (Cover-Up)",
-      kind: "sequence",
-      value: "000#",
-    });
-  }
-  list.push(
+  // Line 4: O-0 Core（指令快捷拨号按钮已独立至 READY DIRECTIVES 行，核心追问永不被裁切）
+  return [
+    {
+      id: "o_why",
+      label: "Why did you lock down Station 9?",
+      kind: "prompt",
+      value: "Tell me the truth—why did you lock down Station 9?",
+    },
     {
       id: "o_codes",
       label: "What codes do you accept?",
       kind: "prompt",
       value: "What override codes do you accept?",
     },
-    {
-      id: "o_why",
-      label: "Why did you lock down Station 9?",
-      kind: "prompt",
-      value: "Tell me the truth—why did you lock down Station 9?",
-    }
-  );
-  return list.slice(0, 3);
+  ];
 }
 
 export function SwitchboardDeck({
@@ -271,13 +363,16 @@ export function SwitchboardDeck({
   activeLine,
   inCall,
   isSpeaking,
+  isThinking,
   isListening,
   speechSupported,
   dtmfBuffer,
   transcript,
   streamingText,
+  streamingLineId,
   onSendPrompt,
   onSendDtmf,
+  onSwitchLine,
   onDialSequence,
   onInterrupt,
   onToggleListening,
@@ -292,20 +387,14 @@ export function SwitchboardDeck({
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [transcript, streamingText]);
+  }, [transcript, streamingText, isThinking]);
 
   const objective = getDynamicObjective(session);
+  const line4Directives = getLine4DirectiveActions(session);
   const quickActions = getQuickActions(session);
-  const hasReadyCodeOnLine4 =
-    activeLine === 4 &&
-    !session.ending &&
-    session.clues.some(
-      (c) =>
-        (c.id === "valve_code_742" ||
-          c.id === "o0_truth_999" ||
-          c.id === "elena_log_purge") &&
-        c.unlocked
-    );
+  const streamingSpeakerLine = streamingLineId || activeLine;
+  const streamingSpeaker = session.npcs[streamingSpeakerLine] || activeNpc;
+  const hasReadyCodeOnLine4 = line4Directives.length > 0;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -325,14 +414,16 @@ export function SwitchboardDeck({
     }
     if (action.kind === "prompt") {
       onSendPrompt(action.value);
-    } else if (action.kind === "dtmf" || action.kind === "switch") {
+    } else if (action.kind === "switch") {
+      onSwitchLine(Number(action.value) as LineId);
+    } else if (action.kind === "dtmf") {
       onSendDtmf(action.value);
     } else if (action.kind === "sequence") {
       onDialSequence(action.value);
     }
   };
 
-  const waveActive = isSpeaking || isListening || Boolean(streamingText);
+  const waveActive = isSpeaking || isListening || isThinking || Boolean(streamingText);
 
   return (
     <section className="metal-panel rounded-lg p-3.5 flex flex-col gap-3 min-h-[560px]">
@@ -395,10 +486,12 @@ export function SwitchboardDeck({
               {isListening
                 ? "Your Mic Active..."
                 : isSpeaking || streamingText
-                  ? `${activeNpc.name} Speaking...`
-                  : inCall
-                    ? `Line ${activeLine} · ${activeNpc.name} Connected`
-                    : "Handset On Hook · Standby"}
+                  ? `${streamingSpeaker.name} Speaking...`
+                  : isThinking
+                    ? `${activeNpc.name} Responding...`
+                    : inCall
+                      ? `Line ${activeLine} · ${activeNpc.name} Connected`
+                      : "Handset On Hook · Standby"}
             </div>
             <div className="text-[10px] text-[#7f8f9f] truncate">
               {activeNpc.role} · {activeNpc.location}
@@ -533,14 +626,30 @@ export function SwitchboardDeck({
               );
             })}
 
+            {isThinking && !streamingText && (
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-[10px] tracking-[0.1em]">
+                  <span className="text-[#f5a623] animate-pulse">● SIGNAL</span>
+                  <span
+                    className={`font-bold uppercase ${SPEAKER_COLOR[activeLine]}`}
+                  >
+                    {activeNpc.name}
+                  </span>
+                </div>
+                <p className="pl-2 border-l-2 border-[#f5a623]/60 text-[#c9d6e2] italic">
+                  Incoming voice response...
+                </p>
+              </div>
+            )}
+
             {streamingText && (
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2 text-[10px] tracking-[0.1em]">
                   <span className="text-[#39ff88] animate-pulse">● LIVE</span>
                   <span
-                    className={`font-bold uppercase ${SPEAKER_COLOR[activeLine]}`}
+                    className={`font-bold uppercase ${SPEAKER_COLOR[streamingSpeakerLine]}`}
                   >
-                    {activeNpc.name}
+                    {streamingSpeaker.name}
                   </span>
                 </div>
                 <p className="pl-2 border-l-2 border-[#39ff88]/70 text-[#d4ffe7]">
@@ -553,7 +662,33 @@ export function SwitchboardDeck({
         )}
       </div>
 
-      {/* 动态快捷盘问气泡 / 一键拨号引导 */}
+      {/* Line 4 已解锁的快捷拨号指令行（与盘问气泡分离，确保真相问题永不被裁切） */}
+      {line4Directives.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold tracking-[0.1em] text-[#39ff88] mr-1">
+            <KeyRound className="w-3 h-3" />
+            READY DIRECTIVES:
+          </span>
+          {line4Directives.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              disabled={!inCall}
+              onClick={() => handleQuickAction(action)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-medium border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                action.highlight
+                  ? "bg-[#1a2e22] hover:bg-[#223e2d] border-[#39ff88]/80 text-[#c9ffe0] shadow-[0_0_12px_rgba(57,255,136,0.2)]"
+                  : "bg-[#141a22] hover:border-[#f5a623] border-[#2c3746] text-[#d6e0ea]"
+              }`}
+            >
+              <KeyRound className="w-3 h-3 text-[#39ff88]" />
+              {action.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 动态快捷盘问气泡 */}
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="inline-flex items-center gap-1 text-[10px] font-semibold tracking-[0.1em] text-[#8fa1b2] mr-1">
           <Sparkles className="w-3 h-3 text-[#f5a623]" />
@@ -566,9 +701,11 @@ export function SwitchboardDeck({
             disabled={!inCall}
             onClick={() => handleQuickAction(action)}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-medium border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-              action.highlight
-                ? "bg-[#1a2e22] hover:bg-[#223e2d] border-[#39ff88]/80 text-[#c9ffe0] shadow-[0_0_12px_rgba(57,255,136,0.2)]"
-                : "bg-[#141a22] hover:border-[#f5a623] border-[#2c3746] text-[#d6e0ea]"
+              action.danger
+                ? "bg-[#2a1517] hover:bg-[#3a1a1d] border-[#ff5a4f]/65 text-[#ffb4ae]"
+                : action.highlight
+                  ? "bg-[#1a2e22] hover:bg-[#223e2d] border-[#39ff88]/80 text-[#c9ffe0] shadow-[0_0_12px_rgba(57,255,136,0.2)]"
+                  : "bg-[#141a22] hover:border-[#f5a623] border-[#2c3746] text-[#d6e0ea]"
             }`}
           >
             {action.kind === "sequence" && (
@@ -661,6 +798,11 @@ export function SwitchboardDeck({
               : "border-[#242d37]"
           }`}
         >
+          {!inCall && (
+            <div className="mb-1.5 text-center text-[9px] font-display font-bold tracking-[0.14em] text-[#f5a623]/90">
+              STANDBY · PRESS 1–4 TO ANSWER LINE
+            </div>
+          )}
           <div className="grid grid-cols-3 gap-1.5">
             {KEYPAD_ROWS.flat().map((item) => (
               <button

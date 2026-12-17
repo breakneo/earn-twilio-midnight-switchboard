@@ -26,17 +26,16 @@ export function toWebsocketUrl(baseUrl: string, pathname: string): string {
 }
 
 /**
- * 按当前 TTS Provider (Google / ElevenLabs) 选择角色专属声线
+ * 按当前 TTS Provider (Google / ElevenLabs) 选择角色专属声线（顶层属性与 <Language> 子节点 100% 单一数据源）
  */
 export function resolveNpcRelayVoice(
   profile: NpcProfile,
-  ttsProvider: string,
-  forLanguageSlot = false
+  ttsProvider: string
 ): string {
   if (ttsProvider.trim().toLowerCase() === "elevenlabs") {
     return profile.relayVoices.elevenlabs;
   }
-  return forLanguageSlot ? profile.relayVoices.google : profile.voiceId;
+  return profile.relayVoices.google;
 }
 
 /**
@@ -47,7 +46,7 @@ function buildNpcLanguageElements(config: AppConfig): string[] {
   const lines: LineId[] = [1, 2, 3, 4];
   return lines.map((line) => {
     const p = NPC_PROFILES[line];
-    const voice = resolveNpcRelayVoice(p, config.twilioTtsProvider, true);
+    const voice = resolveNpcRelayVoice(p, config.twilioTtsProvider);
     return `      <Language code="${escapeXml(p.ttsLanguage)}" ttsProvider="${escapeXml(
       config.twilioTtsProvider
     )}" voice="${escapeXml(voice)}" transcriptionProvider="${escapeXml(
@@ -56,13 +55,8 @@ function buildNpcLanguageElements(config: AppConfig): string[] {
   });
 }
 
-function resolvePrimaryTtsLanguage(profile: NpcProfile, ttsProvider: string): string {
-  if (ttsProvider.trim().toLowerCase() === "elevenlabs") {
-    return profile.ttsLanguage;
-  }
-  // 确保默认顶层 voice 与 ttsLanguage 区域一致（如 en-US-Neural2-J -> en-US, en-GB-Neural2-D -> en-GB）
-  const match = profile.voiceId.match(/^([a-z]{2}-[A-Z]{2})-/);
-  return match ? match[1] : profile.ttsLanguage;
+export function resolvePrimaryTtsLanguage(profile: NpcProfile): string {
+  return profile.ttsLanguage;
 }
 
 export interface VoiceTwimlOptions {
@@ -76,6 +70,7 @@ export interface VoiceTwimlOptions {
 
 /**
  * 生成标准 Twilio ConversationRelay TwiML（呼入 / Voice JS SDK 拨入）
+ * 开场白统一由 WebSocket setup 下发 { type: "language" } 后流式单次播报，杜绝双重开场白与开场串声。
  */
 export function buildVoiceTwiml(
   config: AppConfig,
@@ -85,12 +80,8 @@ export function buildVoiceTwiml(
   const profile = NPC_PROFILES[lineId];
   const baseUrl = opts.baseUrl || config.publicBaseUrl;
   const wsUrl = toWebsocketUrl(baseUrl, "/ws/conversation-relay");
-  const primaryVoice = resolveNpcRelayVoice(profile, config.twilioTtsProvider, false);
-  const primaryLang = resolvePrimaryTtsLanguage(profile, config.twilioTtsProvider);
-
-  const greeting =
-    opts.welcomeGreeting ||
-    `Midnight Switchboard, Station Nine. ${profile.greeting}`;
+  const primaryVoice = resolveNpcRelayVoice(profile, config.twilioTtsProvider);
+  const primaryLang = resolvePrimaryTtsLanguage(profile);
   const interruptible = opts.interruptible || "any";
 
   const languageNodes = buildNpcLanguageElements(config);
@@ -106,20 +97,24 @@ export function buildVoiceTwiml(
     );
   }
   params.push(
+    `      <Parameter name="npcId" value="${escapeXml(profile.npcId)}" />`
+  );
+  params.push(
     `      <Parameter name="initialLine" value="${escapeXml(String(lineId))}" />`
   );
+  if (opts.welcomeGreeting) {
+    params.push(
+      `      <Parameter name="openingLine" value="${escapeXml(opts.welcomeGreeting)}" />`
+    );
+  }
 
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<Response>`,
     `  <Connect>`,
-    `    <ConversationRelay url="${escapeXml(wsUrl)}" welcomeGreeting="${escapeXml(
-      greeting
-    )}" welcomeGreetingInterruptible="${escapeXml(
-      interruptible
-    )}" voice="${escapeXml(primaryVoice)}" ttsLanguage="${escapeXml(
-      primaryLang
-    )}" transcriptionLanguage="en-US" ttsProvider="${escapeXml(
+    `    <ConversationRelay url="${escapeXml(wsUrl)}" voice="${escapeXml(
+      primaryVoice
+    )}" ttsLanguage="${escapeXml(primaryLang)}" transcriptionLanguage="en-US" ttsProvider="${escapeXml(
       config.twilioTtsProvider
     )}" transcriptionProvider="${escapeXml(
       config.twilioTranscriptionProvider
@@ -142,7 +137,8 @@ export interface OutboundTwimlOptions {
 }
 
 /**
- * 生成 NPC 主动回拨专用 TwiML，接通即用对应 NPC 声线对质
+ * 生成主动回拨专用 TwiML，顶层声线、语言码与 <Language> 子节点 100% 匹配对应角色；
+ * 开场白经 Parameter 透传给 WS setup 统一单次播报，彻底消除双重开场白。
  */
 export function buildOutboundTwiml(
   config: AppConfig,
@@ -151,8 +147,8 @@ export function buildOutboundTwiml(
   const profile = NPC_BY_ID[opts.npcId] || NPC_PROFILES[1];
   const baseUrl = opts.baseUrl || config.publicBaseUrl;
   const wsUrl = toWebsocketUrl(baseUrl, "/ws/conversation-relay");
-  const primaryVoice = resolveNpcRelayVoice(profile, config.twilioTtsProvider, false);
-  const primaryLang = resolvePrimaryTtsLanguage(profile, config.twilioTtsProvider);
+  const primaryVoice = resolveNpcRelayVoice(profile, config.twilioTtsProvider);
+  const primaryLang = resolvePrimaryTtsLanguage(profile);
   const greeting = opts.openingLine || profile.greeting;
   const languageNodes = buildNpcLanguageElements(config);
 
@@ -160,9 +156,7 @@ export function buildOutboundTwiml(
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<Response>`,
     `  <Connect>`,
-    `    <ConversationRelay url="${escapeXml(wsUrl)}" welcomeGreeting="${escapeXml(
-      greeting
-    )}" welcomeGreetingInterruptible="any" voice="${escapeXml(
+    `    <ConversationRelay url="${escapeXml(wsUrl)}" voice="${escapeXml(
       primaryVoice
     )}" ttsLanguage="${escapeXml(primaryLang)}" transcriptionLanguage="en-US" ttsProvider="${escapeXml(
       config.twilioTtsProvider
@@ -176,6 +170,7 @@ export function buildOutboundTwiml(
     `      <Parameter name="npcId" value="${escapeXml(profile.npcId)}" />`,
     `      <Parameter name="initialLine" value="${escapeXml(String(profile.lineId))}" />`,
     `      <Parameter name="callback" value="true" />`,
+    `      <Parameter name="openingLine" value="${escapeXml(greeting)}" />`,
     `    </ConversationRelay>`,
     `  </Connect>`,
     `</Response>`,

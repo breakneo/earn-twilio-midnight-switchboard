@@ -6,6 +6,7 @@ interface PatchBayProps {
   activeLine: LineId;
   inCall: boolean;
   highlightLine4: boolean;
+  hasEnding?: boolean;
   onSelectLine: (lineId: LineId) => void;
 }
 
@@ -23,6 +24,7 @@ export function PatchBay({
   activeLine,
   inCall,
   highlightLine4,
+  hasEnding = false,
   onSelectLine,
 }: PatchBayProps) {
   return (
@@ -40,8 +42,8 @@ export function PatchBay({
         {LINE_ORDER.map((lineId) => {
           const npc = npcs[lineId];
           const isActive = activeLine === lineId;
-          const isUrgent = npc.urgent && !isActive;
-          const isCodeReadyTarget = highlightLine4 && lineId === 4 && !isActive;
+          const isUrgent = !hasEnding && npc.urgent && !isActive;
+          const isCodeReadyTarget = !hasEnding && highlightLine4 && lineId === 4 && !isActive;
 
           return (
             <button

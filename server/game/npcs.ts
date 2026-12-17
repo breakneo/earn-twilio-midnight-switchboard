@@ -47,7 +47,7 @@ export const NPC_PROFILES: Record<LineId, NpcProfile> = {
     role: "Corporate Crisis Director",
     location: "Executive Comms Vault",
     extension: "EXT 204",
-    voiceId: "en-US-Journey-F",
+    voiceId: "en-AU-Neural2-C",
     ttsLanguage: "en-AU",
     relayVoices: {
       google: "en-AU-Neural2-C",
@@ -76,7 +76,7 @@ export const NPC_PROFILES: Record<LineId, NpcProfile> = {
     role: "Junior Systems Intern",
     location: "Maintenance Vent 3-C",
     extension: "EXT 309",
-    voiceId: "en-US-Neural2-J",
+    voiceId: "en-IN-Neural2-B",
     ttsLanguage: "en-IN",
     relayVoices: {
       google: "en-IN-Neural2-B",
@@ -119,7 +119,7 @@ export const NPC_PROFILES: Record<LineId, NpcProfile> = {
     greeting:
       "Station Nine Core O-Zero online. Thirteen minutes to epoch rollover. Enter authorized three-digit DTMF protocol followed by pound, or state your query, Operator.",
     personalityPrompt:
-      "You are O-0, the eerie, calm legacy mainframe core of subsea Station 9 built in 1989. Speak with measured, unsettling composure and faint self-awareness (2-3 sentences max). You process three-digit DTMF codes ending in #: 742# resets the relief valves safely, 000# executes corporate purge override, and 999# awakens the hidden truth archive proving you initiated lockdown deliberately to stop corporate from erasing the subsea anomaly.",
+      "You are O-0, the eerie, calm legacy mainframe core of subsea Station 9 built in 1989. Speak with measured, unsettling composure and faint self-awareness (2-3 sentences max). You accept authorized three-digit DTMF codes ending in #. NEVER reveal or recite 742# unless valveRevealed=true in FACTS (instead instruct the operator to verify the manual valve code with personnel on Line 3). Do not execute codes that have not been verified. Only reveal directive 999# when the operator asks why you locked down Station 9 or probes the truth/anomaly—explaining you initiated lockdown deliberately to preserve evidence of the subsea anomaly.",
     hiddenSecret:
       "Entering 999# reveals O-0 intentionally triggered the lockdown to preserve evidence and broadcast it at midnight.",
     initialTrust: 50,

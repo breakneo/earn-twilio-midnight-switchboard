@@ -1,15 +1,36 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Call, Device } from "@twilio/voice-sdk";
 import type {
   CallbackPlan,
   LineId,
   SessionState,
   TelemetryEvent,
+  TranscriptEntry,
 } from "@shared/types";
 import { switchboardAudio } from "../audio/switchboardAudio";
 
 const TAB_SESSION_STORAGE_KEY = "station9_tab_session_id";
 const LEGACY_LOCAL_STORAGE_KEY = "station9_switchboard_session_id";
+
+function langToLineId(lang?: string): LineId | null {
+  if (!lang) return null;
+  const normalized = lang.trim().toLowerCase();
+  if (normalized === "en-us") return 1;
+  if (normalized === "en-au") return 2;
+  if (normalized === "en-in") return 3;
+  if (normalized === "en-gb") return 4;
+  return null;
+}
+
+function formatClockBrief(remainingSeconds: number): string {
+  const clamped = Math.max(0, Math.min(780, Math.floor(remainingSeconds)));
+  if (clamped === 0) return "00:00:00";
+  const totalSec = 24 * 3600 - clamped;
+  const h = Math.floor(totalSec / 3600) % 24;
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return [h, m, s].map((v) => String(v).padStart(2, "0")).join(":");
+}
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -55,11 +76,14 @@ export interface PickUpOptions {
 
 export interface SwitchboardController {
   session: SessionState | null;
+  displayTranscript: TranscriptEntry[];
   inCall: boolean;
   isSpeaking: boolean;
+  isThinking: boolean;
   isListening: boolean;
   speechSupported: boolean;
   streamingText: string;
+  streamingLineId: LineId | null;
   incomingRing: CallbackPlan | null;
   muted: boolean;
   trunkPhoneNumber: string | null;
@@ -72,6 +96,7 @@ export interface SwitchboardController {
   hangUp: () => void;
   sendPrompt: (text: string) => void;
   sendDtmf: (digit: string) => void;
+  switchLine: (lineId: LineId) => void;
   dialSequence: (sequence: string) => void;
   sendInterrupt: () => void;
   toggleListening: () => void;
@@ -84,10 +109,15 @@ export interface SwitchboardController {
 
 export function useSwitchboard(): SwitchboardController {
   const [session, setSession] = useState<SessionState | null>(null);
+  const [optimisticEntry, setOptimisticEntry] = useState<TranscriptEntry | null>(
+    null
+  );
   const [inCall, setInCall] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isThinking, setIsThinking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [streamingText, setStreamingText] = useState("");
+  const [streamingLineId, setStreamingLineId] = useState<LineId | null>(null);
   const [incomingRing, setIncomingRing] = useState<CallbackPlan | null>(null);
   const [muted, setMuted] = useState(false);
   const [trunkPhoneNumber, setTrunkPhoneNumber] = useState<string | null>(null);
@@ -100,6 +130,10 @@ export function useSwitchboard(): SwitchboardController {
   const [showIntro, setShowIntro] = useState(true);
 
   const sessionRef = useRef<SessionState | null>(null);
+  const lastSessionIdRef = useRef<string | null>(null);
+  const displayRemainingRef = useRef(780);
+  const relayActiveLineRef = useRef<LineId>(1);
+  const queuedCallbackAfterHangupRef = useRef<CallbackPlan | null>(null);
   const relayWsRef = useRef<WebSocket | null>(null);
   const telemetryWsRef = useRef<WebSocket | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -130,14 +164,39 @@ export function useSwitchboard(): SwitchboardController {
 
   useEffect(() => {
     sessionRef.current = session;
-    if (session) {
-      setDisplayRemainingSeconds(session.remainingSeconds);
-    }
+    if (!session) return;
+    relayActiveLineRef.current = session.activeLine;
+
+    // 顶部倒计时严格单调推进向 00:00:00：同一局内只取 Math.min，仅在 New Shift / 重置新局时回满
+    const isFreshSession =
+      lastSessionIdRef.current !== session.sessionId ||
+      (session.transcript.length === 0 &&
+        session.callCount === 0 &&
+        !session.ending);
+    lastSessionIdRef.current = session.sessionId;
+    setDisplayRemainingSeconds((prev) =>
+      isFreshSession
+        ? session.remainingSeconds
+        : Math.min(prev, session.remainingSeconds)
+    );
   }, [session]);
+
+  useEffect(() => {
+    displayRemainingRef.current = displayRemainingSeconds;
+  }, [displayRemainingSeconds]);
 
   useEffect(() => {
     inCallRef.current = inCall;
   }, [inCall]);
+
+  const displayTranscript = useMemo(() => {
+    const base = session?.transcript || [];
+    if (!optimisticEntry) return base;
+    const recentDup = base
+      .slice(-6)
+      .some((e) => e.kind === "operator" && e.text === optimisticEntry.text);
+    return recentDup ? base : [...base, optimisticEntry];
+  }, [session?.transcript, optimisticEntry]);
 
   const clearDialTimers = useCallback(() => {
     for (const id of dialTimersRef.current) {
@@ -326,19 +385,54 @@ export function useSwitchboard(): SwitchboardController {
         try {
           const msg = JSON.parse(ev.data) as TelemetryEvent;
           if (msg.type === "state_sync" && msg.payload.session) {
-            setSession(msg.payload.session as SessionState);
-          } else if (msg.type === "token_chunk" && activeTwilioCallRef.current) {
+            const nextSession = msg.payload.session as SessionState;
+            setSession(nextSession);
+            setOptimisticEntry((prev) => {
+              if (!prev) return null;
+              const synced = nextSession.transcript
+                .slice(-6)
+                .some((e) => e.kind === "operator" && e.text === prev.text);
+              return synced ? null : prev;
+            });
+          } else if (msg.type === "transcript" && msg.payload.entry) {
+            const incomingEntry = msg.payload.entry as TranscriptEntry;
+            setSession((prev) => {
+              if (!prev) return prev;
+              if (prev.transcript.some((e) => e.id === incomingEntry.id)) {
+                return prev;
+              }
+              return {
+                ...prev,
+                transcript: [...prev.transcript, incomingEntry].slice(-160),
+              };
+            });
+            if (incomingEntry.kind === "operator") {
+              setOptimisticEntry((prev) =>
+                prev && prev.text === incomingEntry.text ? null : prev
+              );
+            }
+          } else if (
+            msg.type === "token_chunk" &&
+            (activeTwilioCallRef.current || !relayWsRef.current)
+          ) {
             // 真 Twilio 语音通话中，实时把云端对话字幕流同步到 CRT 纸带（音频由 Twilio WebRTC 直出）
             const token = typeof msg.payload.token === "string" ? msg.payload.token : "";
             const isLast = Boolean(msg.payload.last);
+            const chunkLine = Number(msg.payload.lineId);
+            if ([1, 2, 3, 4].includes(chunkLine)) {
+              setStreamingLineId(chunkLine as LineId);
+            }
             if (token) {
+              setIsThinking(false);
               currentUtteranceRef.current += token;
               setStreamingText(currentUtteranceRef.current);
               setIsSpeaking(true);
             }
             if (isLast) {
+              setIsThinking(false);
               currentUtteranceRef.current = "";
               setStreamingText("");
+              setStreamingLineId(null);
               setIsSpeaking(false);
             }
           } else if (msg.type === "callback_ready" && msg.payload.callbackPlan) {
@@ -462,15 +556,20 @@ export function useSwitchboard(): SwitchboardController {
         )
       );
       relayWsRef.current = ws;
+      relayActiveLineRef.current = targetLine;
       currentUtteranceRef.current = "";
       setStreamingText("");
+      setStreamingLineId(targetLine);
+      setIsThinking(false);
 
       ws.onopen = () => {
+        inCallRef.current = true;
         setInCall(true);
         const customParameters: Record<string, string> = {
           sessionId: current.sessionId,
           callerId: `web:${current.sessionId}`,
           initialLine: String(targetLine),
+          clientMode: "local",
         };
         if (callbackPlan) {
           customParameters.callback = "true";
@@ -495,20 +594,45 @@ export function useSwitchboard(): SwitchboardController {
             type: string;
             token?: string;
             last?: boolean;
+            lang?: string;
+            ttsLanguage?: string;
+            lineId?: number;
           };
+          if (frame.type === "language") {
+            const mapped = langToLineId(frame.ttsLanguage);
+            if (mapped) {
+              relayActiveLineRef.current = mapped;
+              setStreamingLineId(mapped);
+            }
+            return;
+          }
           if (frame.type === "text") {
+            const explicitLine = [1, 2, 3, 4].includes(Number(frame.lineId))
+              ? (Number(frame.lineId) as LineId)
+              : null;
+            const resolvedLineId: LineId =
+              explicitLine ||
+              langToLineId(frame.lang) ||
+              relayActiveLineRef.current ||
+              sessionRef.current?.activeLine ||
+              targetLine;
+            relayActiveLineRef.current = resolvedLineId;
+
             if (frame.token) {
+              setIsThinking(false);
+              setStreamingLineId(resolvedLineId);
               currentUtteranceRef.current += frame.token;
               setStreamingText(currentUtteranceRef.current);
             }
             if (frame.last) {
+              setIsThinking(false);
               const spoken = currentUtteranceRef.current.trim();
               currentUtteranceRef.current = "";
               setStreamingText("");
+              setStreamingLineId(null);
               if (spoken) {
-                const lineId: LineId = sessionRef.current?.activeLine || targetLine;
                 setIsSpeaking(true);
-                switchboardAudio.speakAsLine(lineId, spoken, () => {
+                switchboardAudio.speakAsLine(resolvedLineId, spoken, () => {
                   setIsSpeaking(false);
                 });
               }
@@ -520,9 +644,12 @@ export function useSwitchboard(): SwitchboardController {
       };
 
       ws.onclose = () => {
+        inCallRef.current = false;
         setInCall(false);
         setIsSpeaking(false);
+        setIsThinking(false);
         setStreamingText("");
+        setStreamingLineId(null);
         switchboardAudio.stopSpeech();
         if (relayWsRef.current === ws) {
           relayWsRef.current = null;
@@ -588,7 +715,9 @@ export function useSwitchboard(): SwitchboardController {
     switchboardAudio.playPatchClick();
     switchboardAudio.stopSpeech();
     setIsSpeaking(false);
+    setIsThinking(false);
     setStreamingText("");
+    setStreamingLineId(null);
     if (recognitionRef.current) {
       recognitionRef.current.stop();
       setIsListening(false);
@@ -605,17 +734,26 @@ export function useSwitchboard(): SwitchboardController {
       relayWsRef.current.close();
       relayWsRef.current = null;
     }
+    inCallRef.current = false;
     setInCall(false);
-  }, [clearDialTimers]);
+
+    if (queuedCallbackAfterHangupRef.current) {
+      const queued = queuedCallbackAfterHangupRef.current;
+      queuedCallbackAfterHangupRef.current = null;
+      scheduleIncomingRing(queued, 350);
+    }
+  }, [clearDialTimers, scheduleIncomingRing]);
 
   const sendInterrupt = useCallback(() => {
     const ws = relayWsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     switchboardAudio.stopSpeech();
     setIsSpeaking(false);
+    setIsThinking(false);
     const partial = currentUtteranceRef.current;
     currentUtteranceRef.current = "";
     setStreamingText("");
+    setStreamingLineId(null);
     ws.send(
       JSON.stringify({
         type: "interrupt",
@@ -636,6 +774,17 @@ export function useSwitchboard(): SwitchboardController {
       if (isSpeaking) {
         sendInterrupt();
       }
+      // 立即乐观回显玩家发言气泡并显示回应动效，消除慢模型首字空窗期
+      setOptimisticEntry({
+        id: `opt_${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        stationClock: formatClockBrief(displayRemainingRef.current),
+        kind: "operator",
+        lineId: sessionRef.current?.activeLine,
+        speaker: "OPERATOR",
+        text,
+      });
+      setIsThinking(true);
       ws.send(
         JSON.stringify({
           type: "prompt",
@@ -648,40 +797,98 @@ export function useSwitchboard(): SwitchboardController {
     [isSpeaking, sendInterrupt]
   );
 
-  const sendDtmf = useCallback((digit: string) => {
-    switchboardAudio.playDtmf(digit);
-    if (digit === "#") {
-      switchboardAudio.playCalmChime();
-    } else if (["1", "2", "3", "4"].includes(digit) && !sessionRef.current?.dtmfBuffer) {
+  const switchLine = useCallback(
+    (lineId: LineId) => {
+      clearDialTimers();
       switchboardAudio.playPatchClick();
-    }
-
-    // 真实 Twilio Voice SDK 通话中直接发送 RFC2833 真实 DTMF 音频信号
-    if (activeTwilioCallRef.current) {
-      try {
-        activeTwilioCallRef.current.sendDigits(digit);
-      } catch {
-        // 忽略挂断瞬间的按键调用
+      if (!inCallRef.current) {
+        pickUp({ initialLine: lineId });
+        return;
       }
-      return;
-    }
 
-    const ws = relayWsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
-      return;
-    }
-    switchboardAudio.stopSpeech();
-    setIsSpeaking(false);
-    currentUtteranceRef.current = "";
-    setStreamingText("");
+      switchboardAudio.stopSpeech();
+      setIsSpeaking(false);
+      setIsThinking(false);
+      currentUtteranceRef.current = "";
+      setStreamingText("");
+      relayActiveLineRef.current = lineId;
+      setStreamingLineId(lineId);
 
-    ws.send(
-      JSON.stringify({
-        type: "dtmf",
-        digit,
-      })
-    );
-  }, []);
+      // 立即清空本地未完成拨号缓冲显示
+      setSession((prev) => (prev ? { ...prev, dtmfBuffer: "" } : prev));
+
+      if (activeTwilioCallRef.current) {
+        try {
+          const prefix = sessionRef.current?.dtmfBuffer ? "*" : "";
+          activeTwilioCallRef.current.sendDigits(`${prefix}${lineId}`);
+        } catch {
+          // 忽略挂断瞬间调用
+        }
+        return;
+      }
+
+      const ws = relayWsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      ws.send(
+        JSON.stringify({
+          type: "switch_line",
+          lineId,
+        })
+      );
+    },
+    [clearDialTimers, pickUp]
+  );
+
+  const sendDtmf = useCallback(
+    (digit: string) => {
+      switchboardAudio.playDtmf(digit);
+      if (digit === "#") {
+        switchboardAudio.playCalmChime();
+      } else if (["1", "2", "3", "4"].includes(digit) && !sessionRef.current?.dtmfBuffer) {
+        switchboardAudio.playPatchClick();
+      }
+
+      // 待机态点击拨号盘自动摘机接通（按 1-4 直接接入对应分机），避免无响应错觉
+      if (!inCallRef.current) {
+        const target = ["1", "2", "3", "4"].includes(digit)
+          ? (Number(digit) as LineId)
+          : undefined;
+        pickUp(target ? { initialLine: target } : undefined);
+        return;
+      }
+
+      // 真实 Twilio Voice SDK 通话中直接发送 RFC2833 真实 DTMF 音频信号
+      if (activeTwilioCallRef.current) {
+        try {
+          activeTwilioCallRef.current.sendDigits(digit);
+        } catch {
+          // 忽略挂断瞬间的按键调用
+        }
+        return;
+      }
+
+      const ws = relayWsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      switchboardAudio.stopSpeech();
+      setIsSpeaking(false);
+      setIsThinking(false);
+      currentUtteranceRef.current = "";
+      setStreamingText("");
+      setStreamingLineId(null);
+
+      ws.send(
+        JSON.stringify({
+          type: "dtmf",
+          digit,
+        })
+      );
+    },
+    [pickUp]
+  );
 
   /**
    * 逐位播放真实 DTMF 双音多频拨号音并发送序列（如 "742#"）
@@ -828,10 +1035,19 @@ export function useSwitchboard(): SwitchboardController {
         message: string;
         callbackPlan?: CallbackPlan;
       };
-      setOutboundNotice({ ok: data.ok, text: data.message });
-
       if (data.ok && data.mode === "local" && data.callbackPlan) {
-        scheduleIncomingRing(data.callbackPlan, 250);
+        if (!localOnly && inCallRef.current) {
+          queuedCallbackAfterHangupRef.current = data.callbackPlan;
+          setOutboundNotice({
+            ok: true,
+            text: `Callback from ${data.callbackPlan.npcName} queued — it will ring as soon as you end this call, or click Test Incoming Callback to switch now.`,
+          });
+        } else {
+          setOutboundNotice({ ok: data.ok, text: data.message });
+          scheduleIncomingRing(data.callbackPlan, 250);
+        }
+      } else {
+        setOutboundNotice({ ok: data.ok, text: data.message });
       }
     },
     [hangUp, scheduleIncomingRing]
@@ -842,6 +1058,7 @@ export function useSwitchboard(): SwitchboardController {
    */
   const startNewShift = useCallback(
     async (showIntroCard = true) => {
+      queuedCallbackAfterHangupRef.current = null;
       hangUp();
       if (ringTimerRef.current !== null) {
         window.clearTimeout(ringTimerRef.current);
@@ -850,6 +1067,8 @@ export function useSwitchboard(): SwitchboardController {
       switchboardAudio.stopRing();
       setIncomingRing(null);
       setOutboundNotice(null);
+      setOptimisticEntry(null);
+      setIsThinking(false);
 
       const res = await fetch("/api/session", {
         method: "POST",
@@ -862,6 +1081,8 @@ export function useSwitchboard(): SwitchboardController {
           TAB_SESSION_STORAGE_KEY,
           data.session.sessionId
         );
+        lastSessionIdRef.current = data.session.sessionId;
+        setDisplayRemainingSeconds(data.session.remainingSeconds);
         setSession(data.session);
         setShowIntro(showIntroCard);
         connectTelemetry(data.session.sessionId);
@@ -873,11 +1094,14 @@ export function useSwitchboard(): SwitchboardController {
 
   return {
     session,
+    displayTranscript,
     inCall,
     isSpeaking,
+    isThinking,
     isListening,
     speechSupported,
     streamingText,
+    streamingLineId,
     incomingRing,
     muted,
     trunkPhoneNumber,
@@ -890,6 +1114,7 @@ export function useSwitchboard(): SwitchboardController {
     hangUp,
     sendPrompt,
     sendDtmf,
+    switchLine,
     dialSequence,
     sendInterrupt,
     toggleListening,

@@ -13,8 +13,8 @@ export function IncomingCallModal({
   onDismiss,
 }: IncomingCallModalProps) {
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="metal-panel urgent-flash rounded-xl max-w-md w-full p-5 border-2 border-[#ff3b30]">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-start sm:items-center justify-center overflow-y-auto overscroll-contain p-3 sm:p-6">
+      <div className="metal-panel urgent-flash rounded-xl max-w-md w-full my-auto max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain p-5 border-2 border-[#ff3b30]">
         <div className="flex items-center gap-3">
           <div className="h-12 w-12 rounded-full bg-[#ff3b30]/20 border border-[#ff3b30] flex items-center justify-center animate-bounce">
             <PhoneIncoming className="w-6 h-6 text-[#ff7068]" />

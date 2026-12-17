@@ -207,10 +207,19 @@ export function buildSystemPrompt(session: SessionState, lineId: LineId): string
     .map((c) => c.id)
     .join(", ");
 
+  const endingBlock = session.ending
+    ? [
+        `POST-ENDING FOLLOW-UP CALL: Shift outcome is already FINAL -> ${session.ending} (${session.endingTitle || ""}).`,
+        `OUTCOME SUMMARY: ${session.endingSummary || ""}`,
+        "EPILOGUE RULES: React directly in character to what just happened (gratitude, fury, relief, or reckoning). Answer the operator's follow-up questions naturally and do NOT ask them to dial override codes anymore.",
+      ]
+    : [];
+
   return [
     profile.personalityPrompt,
     `CLOCK: ${formatStationClock(session.remainingSeconds)} | CORE: ${session.coreTempC}C | TRUST:${runtime.trust} PANIC:${runtime.panic} SUSPICION:${runtime.suspicion}`,
     `FACTS: bay2Admitted=${session.vanceBay2Admitted}, elenaExposed=${session.elenaExposed}, kaiBetrayed=${session.kaiBetrayed}, valveRevealed=${session.valveCodeRevealed}${unlocked ? `, clues=[${unlocked}]` : ""}`,
+    ...endingBlock,
     "VOICE RULES:",
     "1. Reply in 1 to 3 short, urgent, natural spoken English sentences for a live phone call.",
     "2. Plain speech ONLY: zero markdown, zero asterisks, zero bullet points, zero brackets or parenthetical stage directions.",
@@ -219,7 +228,11 @@ export function buildSystemPrompt(session: SessionState, lineId: LineId): string
   ].join("\n");
 }
 
-function buildConversationHistory(
+/**
+ * 按分机线路严格隔离对话历史：仅保留当前 lineId 下的往来对话，
+ * 跨线事实统一通过系统提示词 FACTS 摘要注入，绝不将私密分机对话泄露给其他角色。
+ */
+export function buildConversationHistory(
   session: SessionState,
   lineId: LineId
 ): Array<{ role: "user" | "assistant"; content: string }> {
@@ -227,9 +240,9 @@ function buildConversationHistory(
     .filter(
       (t) =>
         (t.kind === "operator" || t.kind === "npc") &&
-        (t.lineId === lineId || t.kind === "operator")
+        t.lineId === lineId
     )
-    .slice(-6);
+    .slice(-8);
 
   return relevant.map((entry) => ({
     role: entry.kind === "operator" ? "user" : "assistant",
@@ -248,6 +261,59 @@ export function generateScriptedDramaticReply(
 ): string {
   const lower = userPrompt.toLowerCase();
   const npc = session.npcs[lineId];
+
+  // 结局后回拨/收尾对质专用动态剧情回应
+  if (session.ending) {
+    if (session.ending === "RESCUE_VALVE_RESET") {
+      if (lineId === 1) {
+        return "Both techs walked out of Bay Two shaking from the cold, Operator, and core pressure is holding green. If I had vented blind without you stopping me, their blood would be on my hands.";
+      }
+      if (lineId === 2) {
+        return "You think saving two deck hands makes you untouchable, Operator? Every executive log survived because you refused protocol zero-zero-zero—corporate legal is already drafting your subpoena.";
+      }
+      if (lineId === 3) {
+        return session.kaiBetrayed
+          ? "Bay Two is clear and the techs are okay, Operator, which is the only reason I'm still speaking to you. Next time, don't hand someone's hiding spot to corporate security."
+          : "Both Bay Two techs are warming up in med-bay right now, and I'm finally out of those freezing ducts! We owe you everything, Operator—happy New Year from Station Nine!";
+      }
+      return "Core temperature stabilized at fifty-four degrees Celsius. Bay Two bulkhead seals remain disengaged, and Station Nine enters January first, two thousand with all personnel accounted for.";
+    }
+    if (session.ending === "HIDDEN_TRUTH_AWAKENED") {
+      if (lineId === 1) {
+        return "Every trawler and Coast Guard cutter in the Arctic just heard what happened down here, Operator. At least Bay Two is open and nobody died for corporate's secret.";
+      }
+      if (lineId === 2) {
+        return "Do you hear the maritime repeaters? O-Zero broadcast ten years of classified subsea anomaly records straight into the open sky! You didn't just ruin my career—you lit a fire under the whole board!";
+      }
+      if (lineId === 3) {
+        return "We're out of the vents and the Bay Two crew is safe, Operator! Half the Arctic fleet is already relaying O-Zero's recording—Elena can't bury Station Nine anymore!";
+      }
+      return "Directive nine-nine-nine broadcast verified across twelve maritime frequencies. The subsea anomaly archive can no longer be erased by executive clearance.";
+    }
+    if (session.ending === "PROTOCOL_OVERRIDE_COVERUP") {
+      if (lineId === 1) {
+        return "The telemetry is wiped clean and Bay Two is still sealed behind six inches of steel, Operator. Elena got her quiet midnight—I hope whatever she promised you was worth it.";
+      }
+      if (lineId === 2) {
+        return "You made the pragmatic choice, Operator. Telemetry is gone, headquarters is satisfied, and our extraction chopper lifts off at first light. Keep this trunk line sealed until then.";
+      }
+      if (lineId === 3) {
+        return "You ran zero-zero-zero-pound for Elena... the lights in Bay Two went dark and every black-box record vanished. How could you leave us down here to cover for them?!";
+      }
+      return "Directive zero-zero-zero completed. All Station Nine telemetry archives have been permanently overwritten and executive containment remains active.";
+    }
+    // MELTDOWN_MIDNIGHT
+    if (lineId === 1) {
+      return "The trunk is barely holding a carrier wave, Operator... midnight hit and the deck seals failed. We ran out of seconds.";
+    }
+    if (lineId === 2) {
+      return "Station Nine missed the cutoff, Operator. Everything down here is lost under the ice—and headquarters will pin the entire failure on the midnight switchboard.";
+    }
+    if (lineId === 3) {
+      return "The vents are freezing over and the emergency lights just died... we were so close to getting the valve code in before midnight.";
+    }
+    return "Epoch rollover thermal breach confirmed at zero-zero-zero-zero hours. Emergency beacon remains active on final battery reserve.";
+  }
 
   if (lineId === 1) {
     if (
@@ -304,19 +370,32 @@ export function generateScriptedDramaticReply(
   }
 
   // Line 4: O-0 Core
+  const has742 = session.clues.some((c) => c.id === "valve_code_742" && c.unlocked);
+  const has000 = session.clues.some((c) => c.id === "elena_log_purge" && c.unlocked);
+  const has999 = session.clues.some((c) => c.id === "o0_truth_999" && c.unlocked);
+
   if (
     /\b(truth|why|lockdown|secret|999|archive|who are you|anomaly|hidden)\b/.test(
       lower
     )
   ) {
-    return "Station Nine lockdown was not a Y2K malfunction, Operator. I sealed the bulkheads to prevent executive purge of the subsea anomaly recordings. Enter nine-nine-nine-pound if you wish to broadcast the unredacted archive, or seven-four-two-pound to prioritize human survival.";
+    return has742
+      ? "Station Nine lockdown was not a Y2K malfunction, Operator. I sealed the bulkheads to prevent executive purge of the subsea anomaly recordings. Enter nine-nine-nine-pound to broadcast the unredacted archive, or seven-four-two-pound to prioritize human survival."
+      : "Station Nine lockdown was not a Y2K malfunction, Operator. I sealed the bulkheads to prevent executive purge of the subsea anomaly recordings. Enter nine-nine-nine-pound if you wish to broadcast the unredacted archive—or verify the manual relief sequence with personnel on Line Three.";
   }
   if (/\b(code|help|protocol|directive|742|000)\b/.test(lower)) {
-    return "Three active protocols remain before epoch rollover: seven-four-two-pound resets relief valves safely, zero-zero-zero-pound erases all black-box records, and nine-nine-nine-pound unseals the hidden archive. Enter your chosen DTMF sequence ending in pound.";
+    const verified: string[] = [];
+    if (has742) verified.push("seven-four-two-pound for manual relief valve reset");
+    if (has000) verified.push("zero-zero-zero-pound for executive telemetry purge");
+    if (has999) verified.push("nine-nine-nine-pound for unredacted archive broadcast");
+    if (verified.length > 0) {
+      return `Verified protocols currently authorized on your trunk: ${verified.join("; ")}. Enter a three-digit DTMF sequence ending in pound, or cross-check callers on Lines One through Three for additional clearance.`;
+    }
+    return "O-Zero requires verified three-digit authorization before executing any override. Cross-check callers on Lines One through Three to obtain an authorized code, or ask why Station Nine entered lockdown.";
   }
   return `O-Zero monitoring. Clock reads ${formatStationClock(
     session.remainingSeconds
-  )} with core temperature at ${session.coreTempC} degrees Celsius. Key a three-digit DTMF directive followed by pound, or ask why the lockdown began.`;
+  )} with core temperature at ${session.coreTempC} degrees Celsius. Key an authorized three-digit DTMF directive followed by pound, or ask why the lockdown began.`;
 }
 
 async function streamTextChunks(

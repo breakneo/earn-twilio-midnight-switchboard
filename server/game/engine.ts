@@ -331,6 +331,11 @@ export function triggerEnding(
   const info = catalog[endingId];
   session.endingTitle = info.title;
   session.endingSummary = info.summary;
+  session.dtmfBuffer = "";
+  for (const line of [1, 2, 3, 4] as LineId[]) {
+    session.npcs[line].urgent = false;
+    session.npcs[line].urgentReason = null;
+  }
   if (info.unlockLockdown) {
     session.lockdownActive = false;
     session.coreTempC = 54.0;
@@ -403,6 +408,11 @@ export function switchLine(
   });
   mutation.events.push({ type: "transcript", payload: { entry: patchEntry } });
 
+  // 结局后回拨/收尾对质通话：按已触发的结局返回角色专属收尾接通首句（不覆盖已有结局）
+  if (session.ending) {
+    return buildPostEndingSwitchGreeting(session, targetLine);
+  }
+
   // 根据跨线状态生成极具冲击力的接通首句
   if (targetLine === 3 && session.kaiBetrayed) {
     return "Operator! What did you do?! Elena's security just sealed Vent Three-C—you told her where I was hiding! Why did you sell me out?!";
@@ -431,6 +441,66 @@ export function switchLine(
     4: "O-Zero listening. Awaiting three-digit directive ending in pound, or operator inquiry.",
   };
   return quickRejoins[targetLine];
+}
+
+function buildPostEndingSwitchGreeting(
+  session: SessionState,
+  targetLine: LineId
+): string {
+  if (session.ending === "RESCUE_VALVE_RESET") {
+    const lines: Record<LineId, string> = {
+      1: "Vance here—pressure stabilized and Bay Two is clear. I owe you one, Operator... I nearly made a call I couldn't live with.",
+      2: "Elena Rostova. You blew open our containment protocol, Operator—enjoy the rescue while it lasts, because headquarters is reviewing every trunk log.",
+      3: session.kaiBetrayed
+        ? "Kai here—I climbed out of Vent Three-C when the bulkheads unlocked, no thanks to you tipping off Elena. At least the Bay Two techs made it."
+        : "Kai here! Both techs from Bay Two are up and breathing, and the core is cooling fast—thank you for trusting me when it counted, Operator!",
+      4: "O-Zero standby. Manual relief sequence seven-four-two stabilized core pressure. Station Nine enters the year two thousand intact.",
+    };
+    return lines[targetLine];
+  }
+  if (session.ending === "HIDDEN_TRUTH_AWAKENED") {
+    const lines: Record<LineId, string> = {
+      1: "Vance on Line One. Every vessel in the Arctic is picking up O-Zero's broadcast... at least the valves held and nobody died in the dark.",
+      2: "You broadcasted ten years of classified subsea telemetry across open frequencies, Operator! Do you have any idea what corporate is going to do?!",
+      3: "Kai here—the bulkheads unlocked and the whole Arctic is hearing what Elena tried to bury! We're going to make it out and tell everyone.",
+      4: "O-Zero archive transmission complete. Every unredacted record from Station Nine is now beyond corporate erasure, Operator.",
+    };
+    return lines[targetLine];
+  }
+  if (session.ending === "PROTOCOL_OVERRIDE_COVERUP") {
+    const lines: Record<LineId, string> = {
+      1: "Vance on Line One... you wiped the logs for Elena. Bay Two is still sealed and the hull is groaning—how are we supposed to live with that?",
+      2: "Elena Rostova. Clean slate confirmed, Operator. Keep your headset quiet until the dawn chopper lands and your transfer is guaranteed.",
+      3: "Kai on Line Three... the telemetry is gone and Bay Two is still locked behind steel. How could you side with Elena, Operator?",
+      4: "O-Zero telemetry purged per directive zero-zero-zero. Executive containment remains sealed. Nothing further is recorded.",
+    };
+    return lines[targetLine];
+  }
+  const meltdownLines: Record<LineId, string> = {
+    1: "Vance—if this trunk is still carrying anything, the deck is gone... midnight hit before we could cycle the valves.",
+    2: "Elena Rostova... the backup relay is dying. Tell headquarters containment failed at zero-zero-zero-zero.",
+    3: "Kai here... barely got a signal in the duct. Midnight struck before anyone could open Bay Two.",
+    4: "O-Zero emergency black-box beacon active. Epoch rollover thermal breach logged. Shift outcome is final.",
+  };
+  return meltdownLines[targetLine];
+}
+
+/**
+ * 控制台左栏显式切线：强制清空未完成的 DTMF 拨号缓冲并立即切到目标线路
+ */
+export function handleDirectLineSwitch(
+  session: SessionState,
+  targetLine: LineId
+): EngineMutation {
+  const mutation: EngineMutation = { events: [] };
+  session.dtmfBuffer = "";
+
+  const hadEndingBefore = Boolean(session.ending);
+  advanceStationClock(session, 4, mutation);
+  if (!hadEndingBefore && session.ending) return mutation;
+
+  mutation.spokenResponse = switchLine(session, targetLine, "console", mutation);
+  return mutation;
 }
 
 /**
@@ -496,8 +566,9 @@ export function handleDtmfDigit(
   });
   mutation.events.push({ type: "transcript", payload: { entry: dtmfEntry } });
 
+  const hadEndingBefore = Boolean(session.ending);
   advanceStationClock(session, 4, mutation);
-  if (session.ending) return mutation;
+  if (!hadEndingBefore && session.ending) return mutation;
 
   // * 清除当前暗号输入缓冲
   if (digit === "*") {
@@ -514,6 +585,13 @@ export function handleDtmfDigit(
     if (code.length >= 3) {
       const lastThree = code.slice(-3);
       return executeProtocolCode(session, lastThree, mutation);
+    }
+
+    // 结局后回拨通话中按 # 仅作镇定回执，不改写局内解谜状态
+    if (hadEndingBefore) {
+      mutation.spokenResponse =
+        "Switchboard tone acknowledged. I'm still on the line, Operator.";
+      return mutation;
     }
 
     // 空缓冲按 # -> 总机镇定音（压制暴怒 Dr. Vance）
@@ -539,7 +617,7 @@ export function handleDtmfDigit(
     applyNpcDelta(session, session.activeLine, { panicDelta: -8, trustDelta: 4 }, mutation);
     mutation.spokenResponse =
       session.activeLine === 4
-        ? "Directive buffer empty. Enter three digits followed by pound—for example seven-four-two-pound."
+        ? "Directive buffer empty. Enter an authorized three-digit code followed by pound."
         : "Switchboard tone acknowledged. I'm listening, Operator.";
     return mutation;
   }
@@ -598,11 +676,22 @@ export function handleDtmfSequence(
   return combined;
 }
 
+function isClueUnlocked(session: SessionState, clueId: ClueId): boolean {
+  return session.clues.some((c) => c.id === clueId && c.unlocked);
+}
+
 function executeProtocolCode(
   session: SessionState,
   code: string,
   mutation: EngineMutation
 ): EngineMutation {
+  // 结局已锁定：允许继续回拨对话与切线，但绝不覆盖或重复触发结局
+  if (session.ending) {
+    mutation.spokenResponse =
+      "Final directive is already locked for this shift. Station Nine outcome cannot be overwritten—stay on the line to speak with the crew, or start a new shift.";
+    return mutation;
+  }
+
   // 自动将 3 位核心指令路由至 Line 4 (O-0)
   if (session.activeLine !== 4) {
     switchLine(session, 4, "dtmf", mutation);
@@ -618,17 +707,53 @@ function executeProtocolCode(
   mutation.events.push({ type: "transcript", payload: { entry: codeEntry } });
 
   if (code === "742") {
-    unlockClue(session, "valve_code_742", mutation);
+    if (!isClueUnlocked(session, "valve_code_742")) {
+      const lockEntry = appendTranscript(session, {
+        kind: "system",
+        lineId: 4,
+        speaker: "O-0 SECURITY",
+        text: "[AUTHORIZATION LOCKED] Directive 742# unverified — cross-check callers on Lines 1–3 to verify valid override protocol.",
+        meta: { code, locked: true },
+      });
+      mutation.events.push({ type: "transcript", payload: { entry: lockEntry } });
+      mutation.spokenResponse =
+        "Authorization locked. Directive seven-four-two has not been verified by maintenance personnel. Cross-check callers on Lines One through Three to verify a valid override protocol.";
+      return mutation;
+    }
     triggerEnding(session, "RESCUE_VALVE_RESET", mutation);
     return mutation;
   }
   if (code === "999") {
-    unlockClue(session, "o0_truth_999", mutation);
+    if (!isClueUnlocked(session, "o0_truth_999")) {
+      const lockEntry = appendTranscript(session, {
+        kind: "system",
+        lineId: 4,
+        speaker: "O-0 SECURITY",
+        text: "[AUTHORIZATION LOCKED] Directive 999# unverified — question O-0 about why Station 9 was locked down first.",
+        meta: { code, locked: true },
+      });
+      mutation.events.push({ type: "transcript", payload: { entry: lockEntry } });
+      mutation.spokenResponse =
+        "Authorization locked. Directive nine-nine-nine requires archive inquiry clearance. Ask why Station Nine was locked down or cross-check callers on Lines One through Three first.";
+      return mutation;
+    }
     triggerEnding(session, "HIDDEN_TRUTH_AWAKENED", mutation);
     return mutation;
   }
   if (code === "000") {
-    unlockClue(session, "elena_log_purge", mutation);
+    if (!isClueUnlocked(session, "elena_log_purge")) {
+      const lockEntry = appendTranscript(session, {
+        kind: "system",
+        lineId: 4,
+        speaker: "O-0 SECURITY",
+        text: "[AUTHORIZATION LOCKED] Directive 000# unverified — cross-check callers on Lines 1–3 to verify valid override protocol.",
+        meta: { code, locked: true },
+      });
+      mutation.events.push({ type: "transcript", payload: { entry: lockEntry } });
+      mutation.spokenResponse =
+        "Authorization locked. Directive zero-zero-zero requires executive clearance confirmation. Cross-check callers on Lines One through Three to verify a valid override protocol.";
+      return mutation;
+    }
     triggerEnding(session, "PROTOCOL_OVERRIDE_COVERUP", mutation);
     return mutation;
   }
@@ -701,14 +826,23 @@ export function analyzeOperatorPrompt(
   });
   mutation.events.push({ type: "transcript", payload: { entry: opEntry } });
 
+  const hadEndingBefore = Boolean(session.ending);
   advanceStationClock(session, 15, mutation);
-  if (session.ending) return mutation;
+  if (!hadEndingBefore && session.ending) return mutation;
 
-  // 1. 优先检测语音切线指令
+  // 1. 优先检测语音切线指令（结局后回拨对质同样支持自由切线）
   const voiceTarget = detectVoiceSwitchIntent(prompt);
   if (voiceTarget && voiceTarget !== session.activeLine) {
     mutation.spokenResponse = switchLine(session, voiceTarget, "voice", mutation);
     mutation.shouldCallLlm = false;
+    return mutation;
+  }
+
+  // 结局后回拨通话：锁定已有结局不被覆盖，允许继续与当前线路角色自由对话（接入真实 Gemini/Groq/scripted）
+  if (hadEndingBefore) {
+    const npc = session.npcs[session.activeLine];
+    npc.turns += 1;
+    mutation.shouldCallLlm = true;
     return mutation;
   }
 
@@ -788,6 +922,7 @@ export function analyzeOperatorPrompt(
 
     if (betraysKai) {
       session.kaiBetrayed = true;
+      unlockClue(session, "elena_log_purge", mutation);
       applyNpcDelta(session, 2, { trustDelta: 18, suspicionDelta: -10 }, mutation);
       applyNpcDelta(session, 3, { panicDelta: 35, trustDelta: -35, suspicionDelta: 40 }, mutation);
       markUrgent(

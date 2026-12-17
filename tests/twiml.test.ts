@@ -52,16 +52,21 @@ describe("TwiML Generation & XML Security", () => {
     expect(xml).not.toContain(`sess_"<bad>`);
   });
 
-  it("generates outbound callback TwiML with specific NPC voice and callback parameters", () => {
+  it("generates outbound callback TwiML with unified NPC voice/language and zero duplicate welcomeGreeting", () => {
     const xml = buildOutboundTwiml(baseConfig, {
       sessionId: "st9_cb01",
       npcId: "kai",
       openingLine: "Operator—why did you tell Elena where I was hiding?",
     });
 
-    expect(xml).toContain(`voice="en-US-Neural2-J"`);
-    expect(xml).toContain(`welcomeGreeting="Operator—why did you tell Elena where I was hiding?"`);
+    expect(xml).not.toContain(`welcomeGreeting=`);
+    expect(xml).toContain(`voice="en-IN-Neural2-B" ttsLanguage="en-IN"`);
+    expect(xml).toContain(`<Language code="en-IN" ttsProvider="Google" voice="en-IN-Neural2-B"`);
     expect(xml).toContain(`<Parameter name="npcId" value="kai" />`);
+    expect(xml).toContain(`<Parameter name="initialLine" value="3" />`);
     expect(xml).toContain(`<Parameter name="callback" value="true" />`);
+    expect(xml).toContain(
+      `<Parameter name="openingLine" value="Operator—why did you tell Elena where I was hiding?" />`
+    );
   });
 });

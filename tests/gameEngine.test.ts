@@ -89,23 +89,54 @@ describe("Midnight Switchboard Game Engine", () => {
     expect(session.npcs[4].urgent).toBe(true);
   });
 
-  it("triggers all 4 endings via DTMF directives (742#, 999#, 000#) and midnight meltdown", () => {
+  it("blocks unverified 0-investigation codes and triggers all 4 endings after proper investigation", () => {
+    // 0-investigation blind codes must be rejected with authorization lock (BUG-06)
+    const sBlind = createNewSession("ending_blind");
+    const blind742 = handleDtmfSequence(sBlind, "742#");
+    expect(blind742.endingTriggered).toBeUndefined();
+    expect(sBlind.ending).toBeNull();
+    expect(blind742.spokenResponse).toMatch(/authorization locked/i);
+
+    const blind000 = handleDtmfSequence(sBlind, "000#");
+    expect(blind000.endingTriggered).toBeUndefined();
+    expect(sBlind.ending).toBeNull();
+
+    const blind999 = handleDtmfSequence(sBlind, "999#");
+    expect(blind999.endingTriggered).toBeUndefined();
+    expect(sBlind.ending).toBeNull();
+
+    // Ending A: win Kai's trust on Line 3 -> unlock 742# -> dial 742#
     const sRescue = createNewSession("ending_742");
+    handleDtmfDigit(sRescue, "3");
+    analyzeOperatorPrompt(
+      sRescue,
+      "I trust you Kai, I am not working for Elena and I want to save Bay 2. What is the valve reset code?"
+    );
+    expect(sRescue.valveCodeRevealed).toBe(true);
     const mRescue = handleDtmfSequence(sRescue, "742#");
     expect(mRescue.endingTriggered).toBe("RESCUE_VALVE_RESET");
     expect(sRescue.ending).toBe("RESCUE_VALVE_RESET");
     expect(sRescue.lockdownActive).toBe(false);
+    // All urgent flags cleared on ending (UX-01)
+    expect([1, 2, 3, 4].every((l) => !sRescue.npcs[l as 1 | 2 | 3 | 4].urgent)).toBe(true);
 
+    // Ending B: question O-0 on Line 4 -> unlock 999# -> dial 999#
     const sTruth = createNewSession("ending_999");
+    handleDtmfDigit(sTruth, "4");
+    analyzeOperatorPrompt(sTruth, "Tell me the truth—why did you lock down Station 9?");
     const mTruth = handleDtmfSequence(sTruth, "999#");
     expect(mTruth.endingTriggered).toBe("HIDDEN_TRUTH_AWAKENED");
     expect(sTruth.ending).toBe("HIDDEN_TRUTH_AWAKENED");
 
+    // Ending C: question Elena on Line 2 -> unlock 000# -> dial 000#
     const sCoverup = createNewSession("ending_000");
+    handleDtmfDigit(sCoverup, "2");
+    analyzeOperatorPrompt(sCoverup, "Why do you want me to purge the logs with 000?");
     const mCoverup = handleDtmfSequence(sCoverup, "000#");
     expect(mCoverup.endingTriggered).toBe("PROTOCOL_OVERRIDE_COVERUP");
     expect(sCoverup.logsPurged).toBe(true);
 
+    // Ending D: midnight meltdown
     const sMeltdown = createNewSession("ending_meltdown");
     const meltdownMut = { events: [] };
     advanceStationClock(sMeltdown, 900, meltdownMut);
