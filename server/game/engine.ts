@@ -790,7 +790,7 @@ export function handleInterrupt(
   if (lineId === 1 && npc.interruptible === "dtmf") {
     applyNpcDelta(session, 1, { panicDelta: 6, trustDelta: -5 }, mutation);
     mutation.spokenResponse =
-      "NO! STOP TALKING OVER ME! You can't interrupt me with your voice—hit the pound key if you want me to stop shouting!";
+      "No, wait—stop talking over me! You can't interrupt me with your voice—hit the pound key if you want me to stop shouting!";
     return mutation;
   }
 

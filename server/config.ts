@@ -21,6 +21,7 @@ export interface AppConfig {
   anthropicApiKey: string;
   anthropicModel: string;
   deepgramApiKey: string;
+  ttsWarmup: boolean;
   twilioAccountSid: string;
   twilioAuthToken: string;
   twilioApiKey: string;
@@ -78,6 +79,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     env.RENDER_EXTERNAL_URL ||
     `http://localhost:${port}`
   ).replace(/\/+$/, "");
+  const isTestEnv =
+    (env.NODE_ENV || "").trim().toLowerCase() === "test" || Boolean(env.VITEST);
 
   return {
     port,
@@ -99,6 +102,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     anthropicApiKey: (env.ANTHROPIC_API_KEY || "").trim(),
     anthropicModel: (env.ANTHROPIC_MODEL || "claude-3-5-haiku-latest").trim(),
     deepgramApiKey: (env.DEEPGRAM_API_KEY || "").trim(),
+    ttsWarmup: isTestEnv ? false : parseBoolean(env.TTS_WARMUP, true),
     twilioAccountSid: (env.TWILIO_ACCOUNT_SID || "").trim(),
     twilioAuthToken: (env.TWILIO_AUTH_TOKEN || "").trim(),
     twilioApiKey: (env.TWILIO_API_KEY || "").trim(),
