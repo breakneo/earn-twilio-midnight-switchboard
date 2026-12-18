@@ -13,7 +13,7 @@ Thirteen minutes before the Y2K rollover, subsea relay **Station 9** seals under
 | Experience Entry | How to Connect | What You Get |
 | --- | --- | --- |
 | **Live Twilio PSTN Hotline** | Dial **`+1 (229) 321-5933`** from any phone | Real Twilio Voice + ConversationRelay call with 4 distinct **ElevenLabs `flash_v2_5`** neural voices, Deepgram `nova-3-general` STT, live barge-in, DTMF hot-patching, and real outbound callbacks |
-| **Retro Switchboard Web Console** | Open **`<LIVE_DEMO_URL>`** *(replace with live public URL upon deploy)* | Interactive 1999 CRT switchboard desk with pre-warmed **Deepgram Aura-2** voices, live telemetry tape, 4-line patch bay, 12-key DTMF pad, and auto-upgraded `@twilio/voice-sdk` WebRTC softphone |
+| **Retro Switchboard Web Console** | Open **[`https://midnight-46-250-171-153.sslip.io`](https://midnight-46-250-171-153.sslip.io)** | Interactive 1999 CRT switchboard desk with pre-warmed **Deepgram Aura-2** voices, live telemetry tape, 4-line patch bay, 12-key DTMF pad, and auto-upgraded `@twilio/voice-sdk` WebRTC softphone |
 
 ### 3-Step Switchboard Experience Tour
 1. **Hot-Patch 4 Voices Without Dropping the Call (`1`–`4`)**: Press DTMF `1`–`4` (or say *"switch to line 3"*) to jump instantaneously between **Dr. Marcus Vance** (Line 1, Reactor Deck), **Elena Rostova** (Line 2, Corporate Crisis Director), **Kai Mercer** (Line 3, Vent 3-C Intern), and **O-0** (Line 4, Legacy Mainframe Core)—switching ConversationRelay `<Language>` voice profiles in milliseconds with zero call drops.
@@ -62,7 +62,7 @@ flowchart LR
 | **Design & Experience** | Zero-fourth-wall 1999 industrial CRT switchboard aesthetic, 3-second onboarding, tactile 12-key DTMF audio synthesis, instant barge-in audio cancellation, non-blocking startup TTS pre-warming for zero cold-start lag, and responsive desktop + mobile (`390×844`) layout. |
 | **Potential Impact & Utility** | Demonstrates a reusable blueprint for **multi-agent voice routing on a single Twilio call**—directly transferable to crisis simulation training, multi-specialist concierge transfer without cold holds, interactive audio drama, and autonomous post-call follow-up workflows. |
 | **Innovation & Idea** | Turns telephony primitives (`DTMF`, barge-in lockouts, call holds, and **autonomous outbound callbacks after hangup**) into core dramatic mechanics—making the phone itself the game controller. |
-| **Presentation** | Instant judge verification via live US phone number **`+1 (229) 321-5933`**, companion web console, clean vector architecture diagram ([`docs/architecture.svg`](docs/architecture.svg)), complete submission dossier ([`docs/DEVPOST_SUBMISSION.md`](docs/DEVPOST_SUBMISSION.md)), and sub-3-minute demo script ([`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md)). |
+| **Presentation** | Instant judge verification via live US phone number **`+1 (229) 321-5933`**, live companion web console (**[`https://midnight-46-250-171-153.sslip.io`](https://midnight-46-250-171-153.sslip.io)**), clean vector architecture diagram ([`docs/architecture.svg`](docs/architecture.svg)), complete submission dossier ([`docs/DEVPOST_SUBMISSION.md`](docs/DEVPOST_SUBMISSION.md)), and sub-3-minute demo script ([`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md)). |
 
 ---
 

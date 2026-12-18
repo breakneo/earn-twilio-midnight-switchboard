@@ -10,7 +10,7 @@
 - **Tagline (53 / 60 chars):** `Four Callers. One Live Phone Call. 13 Minutes to Y2K.`
 - **Track:** `Track 2: The Voice-First NPC`
 - **Live Twilio Phone Number:** `+1 (229) 321-5933`
-- **Live Web Companion Console:** `<LIVE_DEMO_URL>` *(fill with live public deployment URL before final submit)*
+- **Live Web Companion Console:** [`https://midnight-46-250-171-153.sslip.io`](https://midnight-46-250-171-153.sslip.io)
 - **GitHub Repository:** `https://github.com/breakneo/earn-twilio-midnight-switchboard`
 - **License:** `MIT`
 - **Contact:** `hi@breakneo.cv`
@@ -30,7 +30,7 @@ Judges can experience **Midnight Switchboard** in two zero-setup ways—no accou
 5. **Trigger an Ending + Autonomous Callback**: Press `3`, tell Kai *"I trust you, I'm not working for Elena, give me the valve code"* to unlock **`742#`**, then dial **`742#`** to rescue Bay 2 (or explore `999#` / `000#`). **Hang up**—within seconds, the caller you rescued, betrayed, or exposed initiates a real **Twilio Outbound Callback** back to your phone.
 
 ### Option B — Retro 1999 Web Companion Console
-1. Open **`<LIVE_DEMO_URL>`** in any desktop or mobile browser.
+1. Open **[`https://midnight-46-250-171-153.sslip.io`](https://midnight-46-250-171-153.sslip.io)** in any desktop or mobile browser.
 2. Click **`ANSWER EMERGENCY CALL`** (all four opening greetings are pre-warmed into the server's Deepgram Aura-2 LRU cache at startup for instant playback; when Twilio public webhooks are active, the console automatically upgrades to a live `@twilio/voice-sdk` WebRTC softphone).
 3. Use the 4-line Patch Bay, 12-key DTMF keypad (or keyboard `1`–`4`, `#`), live microphone, or contextual quick-ask prompts to play through all four endings and answer the incoming follow-up callback modal.
 

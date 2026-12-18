@@ -3,6 +3,7 @@
 - **Target Duration:** `2:35` (`155s`, strictly `< 3:00`)
 - **Timing Budget:** `~121s` English voiceover (`279 words` at `~140 WPM`) + `~34s` live Twilio call audio clips = **`2:35`** (natural, unhurried cadence optimized for `gemini-3.8-flash-lite-tts` voiceover synthesis & `.srt` caption export)
 - **Live Phone Number Featured:** `+1 (229) 321-5933`
+- **Live Web Companion Console:** `https://midnight-46-250-171-153.sslip.io`
 - **Visual Assets Used:** Live phone + retro CRT companion console screen capture + [`docs/architecture.svg`](architecture.svg)
 
 ---
@@ -74,7 +75,7 @@
 - **Visual & Audio Direction:**
   - *2:15*: Station 9 dark-emerald/amber end card:
     - Glowing amber hotline: **`+1 (229) 321-5933`** (*"Call live right now"*)
-    - Web Companion Console: **`<LIVE_DEMO_URL>`**
+    - Web Companion Console: **`https://midnight-46-250-171-153.sslip.io`**
     - Open-Source MIT Repo: **`github.com/breakneo/earn-twilio-midnight-switchboard`**
     - Footer: `Twilio Voice AI Hackathon · Track 2: The Voice-First NPC · hi@breakneo.cv`
   - *2:33*: CRT switchboard chime fade-out.
