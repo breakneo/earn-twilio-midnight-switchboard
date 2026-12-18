@@ -114,14 +114,14 @@ See [`.env.example`](.env.example) for all options:
 
 ```bash
 npx tsc --noEmit  # Full TypeScript typecheck
-npm test          # 40 unit, security, TTS warmup, failover & ConversationRelay E2E tests
+npm test          # 47 unit, security, TTS warmup, failover & ConversationRelay E2E tests
 npm run build     # Compile server TypeScript + production Vite bundle
 ```
 
 ## Documentation & Submission Assets
 
 - [`docs/DEVPOST_SUBMISSION.md`](docs/DEVPOST_SUBMISSION.md) — Complete Devpost entry, Judge Testing Guide, Built With tags, and Proof of Work summary
-- [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) — Sub-3-minute (`2:35`) English demo video storyboard & timed voiceover script
+- [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) — Sub-3-minute (`2:57`) English demo video storyboard & timed voiceover script
 - [`docs/architecture.svg`](docs/architecture.svg) — High-contrast retro CRT vector system architecture diagram
 
 ## Contact & License

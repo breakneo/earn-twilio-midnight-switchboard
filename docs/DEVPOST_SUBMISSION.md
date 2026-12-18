@@ -68,7 +68,7 @@ Inspired by classic 1990s crisis thrillers, *Papers, Please*, and live radio dra
 ### Accomplishments that we're proud of
 - **Four Distinct Neural Callers on One Live Phone Call**: Calling `+1 (229) 321-5933` genuinely feels like operating an analog crisis switchboard in 1999—hot-patching voices via keypad tones with live barge-in and zero dropped calls.
 - **Real Autonomous Outbound Callbacks**: Watching your phone ring five seconds after you hang up—and hearing Kai confront you from Vent 3-C or thank you from Bay 2—creates an unforgettable "the NPC remembered me" moment.
-- **Production-Grade Resilience & 40 Automated Tests**: Full TypeScript coverage, 40 unit/security/failover/warmup/ConversationRelay E2E tests, zero plaintext secrets on disk, HMAC-SHA1 Twilio webhook verification, and one-click Render/Docker deployment.
+- **Production-Grade Resilience & 47 Automated Tests**: Full TypeScript coverage, 47 unit/security/failover/warmup/ConversationRelay E2E tests, zero plaintext secrets on disk, HMAC-SHA1 Twilio webhook verification, and one-click Render/Docker deployment.
 
 ### What we learned
 - Telephony constraints (barge-in timing, DTMF tone cadence, short 1–3 sentence spoken turns, and silence intolerance) make voice agents dramatically better storytellers when embraced as core UX mechanics rather than hidden behind chat paradigms.

@@ -156,3 +156,13 @@
 - **Public Repository Hygiene & Demo Video Pipeline (`scripts/start-with-keychain.sh`, `scripts/build-demo-video.mjs`, `docs/DEMO_SCRIPT.md`)**
   - Removed all machine-specific paths and internal service identifiers in favor of standard relative paths and environment variables.
   - Unified single-source-of-truth narrator audio/captions, preserved full Bay 2 confession and Kai callback lines without mid-sentence clipping, eliminated post-`loudnorm` clipping gain, added active visual spotlighting across the 3 architecture slides, and moved thumbnail tech chips clear of the YouTube bottom-right duration badge.
+
+### M4.2 Final Demo Audio/Visual Polish & Doc Alignment (Completed)
+- **Zero-Truncation Hot-Patch Voice Guard (`scripts/build-demo-video.mjs`)**
+  - Replaced loose `maxSec` silence trimming with strict `[minSec, maxSec]` sentence-boundary clamping so Cue 3 (Elena: `8.34s`, full `"—do not listen to him."`) and Cue 4 (Kai: `9.69s`, full `"and Vance is lying about Bay Two."`) complete every word cleanly with zero early cut.
+  - Added programmatic Anti-Truncation, Anti-Overlap, `< 180s` Duration, and Loudness (`<= -1.0 dB/dBFS`) assertions across all 19 speech tracks (`0ms` truncation, `minGap = 120ms`, `176.73s` / `2:57`, `-16.8 LUFS`, `True Peak -1.4 dBFS`, `max_volume -1.4 dB`).
+- **Natural `N11` Narration & `arch-03` Badge Clearance (`scripts/build-demo-video.mjs`)**
+  - Replaced `E.164-guarded` in `N11` single-source narration/caption copy with `"guarded outbound calls to your direct U.S. number"` (1:1 spoken-to-caption parity, zero TTS mispronunciation).
+  - Shifted `arch-03` focus badge (`badgeX: 1266, badgeW: 326`) cleanly right of `"On Hangup / Ending"` for zero overlap across all 3 architecture slides.
+- **Documentation Sync (`README.md`, `docs/DEVPOST_SUBMISSION.md`, `docs/DEMO_SCRIPT.md`)**
+  - Synced automated test counts (`47` tests across 10 files) and final demo video duration (`2:57` / `176.73s`) + beat timestamps and mastering specs across all submission docs.
