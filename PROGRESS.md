@@ -69,7 +69,7 @@
   - Verified `GET /`, `GET /api/health` (zero leaked secrets), `POST /api/voice-token`, `POST /twiml/voice`, and full `WS /ws/conversation-relay` flow (`setup -> prompt [live Gemini] -> dtmf(2) [en-AU voice switch] -> interrupt -> dtmf(742#) -> disconnect -> persisted kai callback`).
   - Verified built UI in muted headless Chromium (`--mute-audio` + silenced `speechSynthesis`): intro modal rendered, `ANSWER EMERGENCY CALL` connected, Line 2 patched cleanly, 0 console/page errors, 0 fourth-wall banned terms (`AI`/`LLM`/`WebSocket`/`Mock`/`Simulator`).
 
-### M2.1 Oracle R1 Defect Resolution (Completed — Ready for R2 Re-Verification)
+### M2.1 UX Audit & Regression Hardening (Completed)
 - **`[BUG-01 | P1]` Post-Ending Callback Interactivity & Fourth-Wall Cleanup (`server/game/engine.ts`, `server/llm/provider.ts`, `web/src/components/MissionOutcomeModal.tsx`, `web/src/components/SwitchboardDeck.tsx`)**
   - Enabled full free-form conversation (Gemini / Groq / scripted epilogue prompts & replies) and live line switching (`1–4` / voice switch) during post-ending follow-up callbacks while strictly locking `session.ending` against overwrite or duplicate modals.
   - Replaced `HEAR NPC CALLBACK` with `ANSWER FOLLOW-UP CALL` and audited UI/scripts to ensure zero fourth-wall terms (`NPC`, `AI`, `LLM`, `WebSocket`, `Mock`, `Simulator`, `Chatbot`).
@@ -98,12 +98,12 @@
 
 ### M2.1 Regression Verification Evidence (All Exit Code `0`)
 - `npx tsc --noEmit` — `0` errors.
-- `npm test` — **8 test files, 29 tests passed** (including new `tests/oracleR1Regressions.test.ts` covering `BUG-01` through `BUG-07` & `UX-01`).
+- `npm test` — **8 test files, 29 tests passed** (covering `BUG-01` through `BUG-07` & `UX-01`).
 - `npm run build` — server + Vite production bundle succeeded cleanly.
 - Muted headless Chromium E2E (`--mute-audio` + silenced `speechSynthesis` spy, 36 assertions passed, 0 console/page errors): verified `390×844` mobile modal geometry (`top >= 0`, zero name truncation), 0-investigation `742#` lock, PatchBay buffer clear, monotonic clock, 4 distinct natural voices with zero Eloquence/cross-line bleed, post-ending follow-up conversation + line switch, E.164 inline validation, standby keypad pickup, and TwiML voice/language alignment.
 
-### M2.2 Oracle R2 Follow-Up Resolution (Completed — Ready for R3 Re-Verification)
-- **`[BUG-06 | P1]` Tightened Line 2 Betrayal Detection (`server/game/engine.ts`, `tests/oracleR1Regressions.test.ts`)**
+### M2.2 Betrayal Guardrail & Mobile Layout Hardening (Completed)
+- **`[BUG-06 | P1]` Tightened Line 2 Betrayal Detection (`server/game/engine.ts`)**
   - Extracted `detectKaiBetrayalToElena(rawPrompt)` removing bare `hiding` and bare `vent` matches so confronting Elena with `"Vance says Bay 2 is still occupied—are you hiding trapped crew and covering it up?"` (or `"What are you hiding?"` / `"Did you lock Kai out?"`) NEVER triggers `[MEMETIC BREACH]` or drops Kai's trust, while explicit betrayal / vent 3-C / Line 3 location leaks still trigger betrayal cleanly.
   - Added unit regression matrix + real-browser E2E assertions verifying safe confrontation keeps `kaiBetrayed === false`, `kai.trust >= 45`, and `[Betray Kai]` visible, and clicking `[Betray Kai]` transitions cleanly to `FALLOUT BRANCH`.
 - **`[BUG-R2-01 | P2]` Eliminated Mobile `390×844` Outcome Modal Header Overlap (`web/src/components/MissionOutcomeModal.tsx`)**
@@ -122,10 +122,10 @@
 - **Public Cloud Deployment & Reverse-Proxy Readiness (`render.yaml`, `Dockerfile`, `.dockerignore`, `server/app.ts`, `server/twilio/voiceToken.ts`, `scripts/start-with-keychain.sh`)**
   - Added `render.yaml` (Render Free Web Service blueprint with `/api/health`), multi-stage Node 22 Alpine `Dockerfile` + `.dockerignore`, and Express `app.set("trust proxy", 1)`.
   - Added `resolveEffectiveBaseUrl` so `/twiml/voice`, `/twiml/outbound`, `/api/voice-token`, `/api/outbound-call`, and `/api/health` auto-detect public `https://` and `wss://` URLs from `Host` + `x-forwarded-proto: https` behind Render/proxies while prioritizing explicit `PUBLIC_BASE_URL` when set.
-  - Extended `scripts/start-with-keychain.sh` to load `DEEPGRAM_API_KEY` from default Keychain item `trinity.deepgram.free-tier` (with `KEYCHAIN_DEEPGRAM_SERVICE` / `KEYCHAIN_DEEPGRAM_ACCOUNT` override support and common `trinity.deepgram*` fallbacks) without ever printing plaintext secrets.
+  - Extended `scripts/start-with-keychain.sh` to load `DEEPGRAM_API_KEY` via configurable macOS Keychain namespace (`KEYCHAIN_PREFIX` / `KEYCHAIN_DEEPGRAM_SERVICE` / `KEYCHAIN_DEEPGRAM_ACCOUNT`) without ever printing plaintext secrets.
 - **M3 Verification Evidence (All Exit Code `0`)**:
   - `npx tsc --noEmit` — `0` errors.
-  - `npm test` — **9 test files, 36 tests passed** (updated `twiml.test.ts` & `oracleR1Regressions.test.ts`; added `tests/deepgramTts.test.ts` covering Aura-2 proxy, Aura-1 fallback, LRU cache, length guard, no-key degradation, Render reverse-proxy URL derivation, and Keychain `--check`).
+  - `npm test` — **9 test files, 36 tests passed** (updated `twiml.test.ts`; added `tests/deepgramTts.test.ts` covering Aura-2 proxy, Aura-1 fallback, LRU cache, length guard, no-key degradation, Render reverse-proxy URL derivation, and Keychain `--check`).
   - `npm run build` — clean server `tsc` + Vite production bundle.
   - **Live Deepgram Aura-2 `/api/tts` Verification (Keychain-loaded, zero plaintext logs)**:
     - `/api/health`: HTTP `200`, `neuralTtsReady: true`, `twilioTtsProvider: "ElevenLabs"`.
@@ -143,9 +143,16 @@
   - Adjusted Dr. Vance's voice-locked interruption opening from bare ALL-CAPS `"NO! STOP TALKING OVER ME!"` to `"No, wait—stop talking over me!"` so `aura-2-orpheus-en` articulates the onset crisply without losing emotional urgency.
 - **Repository Audit, Polished `README.md` & Submission Assets (`README.md`, `docs/DEVPOST_SUBMISSION.md`, `docs/architecture.svg`, `docs/DEMO_SCRIPT.md`)**
   - Audited full repo: standard MIT `LICENSE` verified, zero plaintext secrets/tokens, unified `hi@breakneo.cv` contact email, and zero fourth-wall regressions in `web/`.
-  - Upgraded `README.md` with 10-second judge quick-try entries (`+1 (229) 321-5933` + `<LIVE_DEMO_URL>`), 3-step experience tour, Mermaid system diagram, and 5-criterion judging rubric alignment.
-  - Authored `docs/DEVPOST_SUBMISSION.md` (with 53-char Tagline, 90s Judge Testing Guide, full story, Built With tags, and 177-char Superteam Earn Proof of Work summary), dark CRT `docs/architecture.svg`, and timed `2:35` `docs/DEMO_SCRIPT.md`.
+  - Upgraded `README.md` with 10-second judge quick-try entries (`+1 (229) 321-5933` + `https://midnight-46-250-171-153.sslip.io`), 3-step experience tour, Mermaid system diagram, and 5-criterion judging rubric alignment.
+  - Authored `docs/DEVPOST_SUBMISSION.md`, dark CRT `docs/architecture.svg`, reproducible `scripts/build-demo-video.mjs`, and timed `docs/DEMO_SCRIPT.md`.
 
-### Remaining (Final Public Deploy & Video Recording)
-- [ ] Deploy persistent public host, replace `<LIVE_DEMO_URL>` in `README.md` & `docs/DEVPOST_SUBMISSION.md`, and run `PUBLIC_BASE_URL=https://<public-host> npm run twilio:sync-webhooks`.
-- [ ] Record the `2:35` English demo video using `docs/DEMO_SCRIPT.md` + `docs/architecture.svg` and submit to Devpost & Superteam Earn.
+### M4.1 Pre-Submission Resilience & Quality Polish (Completed)
+- **Zero-Deadlock Desk-Monitor Fallback (`web/src/hooks/twilioCallLifecycle.ts`, `web/src/hooks/useSwitchboard.ts`, `web/src/components/SwitchboardDeck.tsx`)**
+  - Added pre-accept voice call lifecycle tracking so denied/unavailable microphone errors (`PermissionDeniedError` / `31401`) or pre-accept disconnects seamlessly degrade into the local desk-monitor WebSocket + pre-warmed neural TTS path within `<1s`, displaying an in-universe status notice (`"Acoustic headset offline — routed via desk monitor."`) with zero fourth-wall breaks and zero duplicate teardown.
+- **Planar Architecture Diagram (`docs/architecture.svg`)**
+  - Rebuilt `docs/architecture.svg` on a `1640×940` grid with dedicated routing corridors and a zero-crossing outer callback return bus; verified zero text overflow or arrow collision via `xmllint` and high-DPI Chromium rendering.
+- **Station Settings Phone Formatting (`web/src/utils/phoneFormat.ts`, `web/src/components/DossierDrawer.tsx`)**
+  - Unified Direct Dial Number display to `+1 (229) 321-5933` with a clickable RFC 3966 `tel:+12293215933` link.
+- **Public Repository Hygiene & Demo Video Pipeline (`scripts/start-with-keychain.sh`, `scripts/build-demo-video.mjs`, `docs/DEMO_SCRIPT.md`)**
+  - Removed all machine-specific paths and internal service identifiers in favor of standard relative paths and environment variables.
+  - Unified single-source-of-truth narrator audio/captions, preserved full Bay 2 confession and Kai callback lines without mid-sentence clipping, eliminated post-`loudnorm` clipping gain, added active visual spotlighting across the 3 architecture slides, and moved thumbnail tech chips clear of the YouTube bottom-right duration badge.

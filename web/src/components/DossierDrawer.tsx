@@ -13,6 +13,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import type { CallbackPlan, ClueEntry } from "@shared/types";
+import { formatDirectDialNumber, toTelHref } from "../utils/phoneFormat";
 
 interface DossierDrawerProps {
   clues: ClueEntry[];
@@ -297,11 +298,20 @@ export function DossierDrawer({
               </button>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[#9aa7b6]">Direct Dial Number</span>
-              <span className="text-[#e8eff6] font-mono text-[11px]">
-                {trunkPhoneNumber || "Browser Console"}
-              </span>
+              {trunkPhoneNumber && toTelHref(trunkPhoneNumber) ? (
+                <a
+                  href={toTelHref(trunkPhoneNumber) || undefined}
+                  className="text-[#f5d89f] hover:text-[#fbbf24] underline decoration-[#f5a623]/40 underline-offset-2 font-mono text-[11px]"
+                >
+                  {formatDirectDialNumber(trunkPhoneNumber)}
+                </a>
+              ) : (
+                <span className="text-[#e8eff6] font-mono text-[11px]">
+                  Browser Console
+                </span>
+              )}
             </div>
 
             <button

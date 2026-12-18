@@ -9,13 +9,14 @@
  *   - preview-frames/frame-01..04.png (4 visual QA keyframes)
  *
  * Security & Hygiene:
- *   - Reads DEEPGRAM_API_KEY from env or macOS Keychain (trinity.deepgram.free-tier) — never logs or persists secrets.
+ *   - Reads DEEPGRAM_API_KEY from env or configurable macOS Keychain namespace — never logs or persists secrets.
  *   - Uses strictly muted Playwright Chromium (--mute-audio + silent speechSynthesis) against the live public URL.
  *   - Guarantees zero overlapping voices (programmatic timeline invariant).
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -30,8 +31,8 @@ const LIVE_PHONE_DISPLAY = "+1 (229) 321-5933";
 const REPO_URL_DISPLAY = "github.com/breakneo/earn-twilio-midnight-switchboard";
 const NARRATOR_VOICE = process.env.DEMO_NARRATOR_VOICE || "aura-2-arcas-en";
 
-const DEFAULT_OUT_DIR = fs.existsSync("/Users/neo/neo/earn-twilio-midnight-switchboard")
-  ? "/Users/neo/neo/earn-twilio-midnight-switchboard/demo-output"
+const DEFAULT_OUT_DIR = process.env.DEMO_OUT_DIR
+  ? path.resolve(process.env.DEMO_OUT_DIR)
   : path.join(REPO_ROOT, "demo-output");
 
 function parseArgs(argv) {
@@ -73,78 +74,70 @@ for (const d of [OUT_DIR, WORK_DIR, NARR_DIR, TTS_DIR, SFX_DIR, SLIDES_DIR, SUBS
 }
 
 // -----------------------------------------------------------------------------
-// Narrator Script (10 ultra-punchy cues, distinct Deepgram Aura-2 narrator voice)
+// Narrator Script — Single Source of Truth (100% 1:1 spoken-to-caption parity)
 // -----------------------------------------------------------------------------
+function formatTextForTts(canonicalText) {
+  return canonicalText
+    .replace(/\bWelcome to Midnight Switchboard\b/g, "Welcome to — Midnight Switchboard")
+    .replace(/\+1 \(229\) 321-5933/g, "plus one, two two nine, three two one, five nine three three")
+    .replace(/\bmidnight-46-250-171-153\.sslip\.io\b/g, "midnight dash forty-six, two fifty, one seventy-one, one fifty-three, dot s-slip dot i-o")
+    .replace(/\b742#/g, "seven-four-two-pound")
+    .replace(/\bO-0\b/g, "O-Zero")
+    .replace(/\bDr\.\s+/g, "Doctor ")
+    .replace(/\bDTMF-only\b/g, "D-T-M-F only")
+    .replace(/\bHMAC-verified\b/g, "H-MAC verified")
+    .replace(/\bSpokenStreamFilter\b/g, "Spoken Stream Filter")
+    .replace(/\bE\.164-guarded\b/g, "E-164 guarded")
+    .replace(/\bNova-3\b/g, "Nova 3")
+    .replace(/\bthe # calm chime\b/g, "the pound key calm chime");
+}
+
 const NARRATION_CUES = [
   {
     id: "N1",
-    spoken:
-      "That's a live neural phone call, not a chatbot. Welcome to Midnight Switchboard on Twilio ConversationRelay. Press one through four to hot-patch four autonomous callers.",
-    subtitle:
-      "That's a live neural phone call—not a chatbot. Welcome to Midnight Switchboard on Twilio ConversationRelay. Press 1–4 to hot-patch four callers.",
+    text: "That's a live neural phone call — not a chatbot. Welcome to Midnight Switchboard, powered by Twilio ConversationRelay. Press 1 to 4 to hot-patch four callers.",
   },
   {
     id: "N3",
-    spoken:
-      "One unbroken call. ConversationRelay swaps neural voices and private trunk memories in milliseconds. Push Doctor Vance past eighty percent panic to trigger DTMF-only lock.",
-    subtitle:
-      "One unbroken call—ConversationRelay swaps voices & trunk memories in ms. Push Dr. Vance past 80% panic to trigger DTMF-only lock.",
+    text: "One unbroken call. ConversationRelay swaps neural voices and isolated line memories in milliseconds. Push Dr. Vance past 80 percent panic to trigger DTMF-only lock.",
   },
   {
     id: "N5",
-    spoken: "He shouts over your voice until you transmit the pound key calm chime.",
-    subtitle: "He shouts over your voice until you transmit the # calm chime.",
+    text: "He shouts right over your voice until you press the # calm chime.",
   },
   {
     id: "N6",
-    spoken:
-      "Earn Kai's trust on Line Three to unlock seven-four-two-pound, then dial it into O-Zero on Line Four.",
-    subtitle:
-      "Earn Kai's trust on Line 3 to unlock 742#, then dial it into O-0 on Line 4.",
+    text: "Earn Kai's trust on Line 3 to unlock 742#, then dial it into O-0 on Line 4.",
   },
   {
     id: "N7",
-    spoken:
-      "All hands saved—one of four endings. Hang up, and the caller you rescued rings you right back.",
-    subtitle:
-      "ALL HANDS SAVED—one of four endings. Hang up, and the caller you rescued rings you right back.",
+    text: "All hands saved — one of four endings. Hang up, and the caller you saved rings you right back.",
   },
   {
     id: "N8",
-    spoken:
-      "Or open Station Settings and dial our live US Twilio number directly for ElevenLabs ConversationRelay.",
-    subtitle:
-      "Or open Station Settings and dial +1 (229) 321-5933 directly for live ElevenLabs ConversationRelay.",
+    text: "Want the live phone experience? Open Station Settings and dial +1 (229) 321-5933 directly for ElevenLabs ConversationRelay.",
   },
   {
     id: "N9",
-    spoken:
-      "Under the hood: PSTN and Twilio Voice SDK calls hit our Express TwiML server, opening ConversationRelay with Deepgram Nova 3 and four ElevenLabs Flash 2.5 voices.",
-    subtitle:
-      "PSTN & Twilio Voice SDK calls hit our HMAC-verified TwiML server → ConversationRelay WSS (Deepgram nova-3 STT + 4 ElevenLabs flash_v2_5 voices).",
+    text: "Under the hood: PSTN and Twilio Voice SDK calls hit our HMAC-verified Express TwiML server, opening ConversationRelay with Deepgram Nova-3 and four ElevenLabs Flash 2.5 voices.",
   },
   {
     id: "N10",
-    spoken:
-      "Our multi-persona state machine streams via Gemini 2.5 Flash with zero thinking budget, automatically failing over to Groq Qwen on rate limits or timeouts.",
-    subtitle:
-      "Multi-persona state machine streams via Gemini 2.5 Flash (0 thinking budget), auto-failing over to Groq Qwen on 429/timeout + local guardrail.",
+    text: "The multi-persona state machine streams via Gemini 2.5 Flash with zero thinking budget, auto-failing over to Groq Qwen and a local guardrail.",
   },
   {
     id: "N11",
-    spoken:
-      "Live stream filters sync state to our pre-warmed Deepgram Aura 2 console and guarded Twilio Outbound Calls.",
-    subtitle:
-      "SpokenStreamFilter syncs live state deltas to a pre-warmed Deepgram Aura-2 web console and E.164-guarded Twilio Outbound Calls.",
+    text: "SpokenStreamFilter syncs live state deltas to the pre-warmed Deepgram Aura Two web console and E.164-guarded Twilio Outbound Calls.",
   },
   {
     id: "N12",
-    spoken:
-      "Try it live now. Dial plus one, two two nine, three two one, five nine three three, or open the web switchboard. Open source under MIT.",
-    subtitle:
-      "Try it live: dial +1 (229) 321-5933 or open midnight-46-250-171-153.sslip.io · Open Source (MIT)",
+    text: "Try it live now. Dial +1 (229) 321-5933, or open midnight-46-250-171-153.sslip.io. Open source under MIT.",
   },
-];
+].map((cue) => ({
+  id: cue.id,
+  spoken: formatTextForTts(cue.text),
+  subtitle: cue.text,
+}));
 
 // -----------------------------------------------------------------------------
 // Utilities
@@ -188,13 +181,15 @@ function loadDeepgramKey() {
   if (process.env.DEEPGRAM_API_KEY && process.env.DEEPGRAM_API_KEY.trim()) {
     return process.env.DEEPGRAM_API_KEY.trim();
   }
+  const kcPrefix = process.env.KEYCHAIN_PREFIX || "midnight-switchboard";
+  const kcService = process.env.KEYCHAIN_DEEPGRAM_SERVICE || `${kcPrefix}.deepgram`;
+  const kcAccount = process.env.KEYCHAIN_DEEPGRAM_ACCOUNT || process.env.KEYCHAIN_ACCOUNT || null;
   const services = [
-    ["trinity.deepgram.free-tier", "deepgram-project-bf209be9"],
-    ["trinity.deepgram.free-tier", null],
-    ["trinity.deepgram.api-key", null],
-    ["trinity.deepgram", null],
+    [kcService, kcAccount],
+    [kcService, null],
   ];
   for (const [service, account] of services) {
+    if (!service) continue;
     try {
       const args = ["find-generic-password", "-s", service];
       if (account) args.push("-a", account);
@@ -209,15 +204,15 @@ function loadDeepgramKey() {
     }
   }
   throw new Error(
-    "Deepgram API key not found in DEEPGRAM_API_KEY env or macOS Keychain (trinity.deepgram.free-tier)."
+    "Deepgram API key not found. Set DEEPGRAM_API_KEY or configure KEYCHAIN_DEEPGRAM_SERVICE in macOS Keychain."
   );
 }
 
 function loadPlaywright() {
   const candidates = [
+    process.env.PLAYWRIGHT_MODULE_PATH,
     "playwright",
-    "/Users/neo/neo/career-ops/node_modules/playwright",
-  ];
+  ].filter(Boolean);
   for (const mod of candidates) {
     try {
       return require(mod);
@@ -225,15 +220,23 @@ function loadPlaywright() {
       // try next
     }
   }
-  throw new Error("Could not locate Playwright module.");
+  throw new Error(
+    "Could not locate Playwright module. Install 'playwright' or set PLAYWRIGHT_MODULE_PATH."
+  );
 }
 
 function resolveChromiumExecutable(chromium) {
+  if (
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH &&
+    fs.existsSync(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)
+  ) {
+    return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  }
   const defaultPath = chromium.executablePath();
   if (defaultPath && fs.existsSync(defaultPath)) {
     return defaultPath;
   }
-  const cacheDir = path.join(process.env.HOME || "/Users/neo", "Library/Caches/ms-playwright");
+  const cacheDir = path.join(os.homedir(), "Library/Caches/ms-playwright");
   if (fs.existsSync(cacheDir)) {
     const dirs = fs
       .readdirSync(cacheDir)
@@ -829,7 +832,8 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
     await page.keyboard.press("#");
   }
   const vanceCalm = await vanceCalmPromise;
-  await addCharacter(vanceCalm, { maxSec: 7.4, extraTailMs: 320 });
+  // Preserve Dr. Vance's full Bay 2 confession verbatim (never truncate mid-confession)
+  await addCharacter(vanceCalm, { extraTailMs: 320 });
 
   // --- BEAT 4: UNLOCK 742# ON LINE 3 & DIAL 742# ON LINE 4 -> ALL HANDS SAVED ---
   await addNarrator("N6");
@@ -854,7 +858,7 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
     keepSpans.push({ start: currentSpanStart, end: kaiAskSec + 0.65 });
     currentSpanStart = kaiCode.arrivedSec - 0.15;
   }
-  await addCharacter(kaiCode, { maxSec: 9.2, extraTailMs: 320 });
+  await addCharacter(kaiCode, { extraTailMs: 300 });
 
   // Switch to Line 4 (O-0) and dial 7-4-2-# via the physical DTMF keypad buttons (tactile-key)!
   addSfx("dtmf_4", nowSec());
@@ -882,9 +886,9 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
 
   const o0Ending = await o0EndingPromise;
   await page.locator("text=ALL HANDS SAVED").first().waitFor({ state: "visible", timeout: 8000 });
-  await addCharacter(o0Ending, { maxSec: 7.5, extraTailMs: 350 });
+  await addCharacter(o0Ending, { extraTailMs: 320 });
 
-  // --- BEAT 5: ALL HANDS SAVED + PROACTIVE NPC CALLBACK + STATION SETTINGS (+12293215933) ---
+  // --- BEAT 5: ALL HANDS SAVED + PROACTIVE NPC CALLBACK + STATION SETTINGS (+1 (229) 321-5933) ---
   await addNarrator("N7");
 
   // Click ANSWER FOLLOW-UP CALL on the Mission Outcome modal -> Incoming Priority Callback rings!
@@ -905,7 +909,8 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
     keepSpans.push({ start: currentSpanStart, end: cbClickSec + 0.65 });
     currentSpanStart = kaiCallback.arrivedSec - 0.15;
   }
-  await addCharacter(kaiCallback, { maxSec: 7.5, extraTailMs: 350 });
+  // Preserve Kai's full callback speech and captions verbatim (both sentences intact)
+  await addCharacter(kaiCallback, { extraTailMs: 320 });
 
   // Open STATION SETTINGS drawer in right panel to showcase live US Twilio number (+12293215933)
   const settingsBtn = page.getByRole("button", { name: /STATION SETTINGS/i });
@@ -996,7 +1001,7 @@ async function renderSlidesAndThumbnail(manifest) {
   const archSvgRaw = fs.readFileSync(path.join(REPO_ROOT, "docs/architecture.svg"), "utf8");
   const archSvgDataUri = `data:image/svg+xml;base64,${Buffer.from(archSvgRaw).toString("base64")}`;
 
-  // 3 Architecture Engineering Slides (with active pillar highlighted in sync with N9, N10, N11)
+  // 3 Architecture Engineering Slides (with active SVG spotlight region synced to N9, N10, N11)
   const archPhases = [
     {
       id: "arch-01",
@@ -1004,6 +1009,8 @@ async function renderSlidesAndThumbnail(manifest) {
       headline: "Twilio ConversationRelay WSS · ElevenLabs flash_v2_5 · Deepgram nova-3",
       activeIdx: 0,
       accent: "#34d399",
+      // Highlights Boxes 01 Caller, 02 TwiML Gate, 03 ConversationRelay (in 1640x940 SVG coords)
+      focusRect: { x: 70, y: 124, w: 712, h: 410, label: "ACTIVE FOCUS · 01–03 TELEPHONY & VOICE BUS" },
     },
     {
       id: "arch-02",
@@ -1011,6 +1018,8 @@ async function renderSlidesAndThumbnail(manifest) {
       headline: "Gemini 2.5 Flash (0 Thinking Budget) → Groq Qwen Auto-Failover → Guardrail",
       activeIdx: 1,
       accent: "#f5a623",
+      // Highlights Boxes 04 Autonomous Engine, 05 Streaming LLM Chain & Persistence
+      focusRect: { x: 810, y: 124, w: 800, h: 410, label: "ACTIVE FOCUS · 04–05 STATE MACHINE & 3-TIER LLM" },
     },
     {
       id: "arch-03",
@@ -1018,6 +1027,8 @@ async function renderSlidesAndThumbnail(manifest) {
       headline: "Deepgram Aura-2 LRU Cache · SpokenStreamFilter · Guarded Twilio Calls API",
       activeIdx: 2,
       accent: "#38bdf8",
+      // Highlights Boxes 06 Web Companion, 07 Outbound Callbacks & Return Bus
+      focusRect: { x: 34, y: 526, w: 1576, h: 360, label: "ACTIVE FOCUS · 06–07 WEB CONSOLE & OUTBOUND CALLBACKS" },
     },
   ];
 
@@ -1025,7 +1036,7 @@ async function renderSlidesAndThumbnail(manifest) {
     { k: "01 · CONVERSATIONRELAY", v: "4x <Language> Voices · Millisecond Hot-Patch" },
     { k: "02 · 3-TIER STREAMING LLM", v: "Gemini 2.5 Flash → Groq Qwen → Local Guardrail" },
     { k: "03 · OUTBOUND & WEB CONSOLE", v: "Pre-Warmed Aura-2 + E.164 Twilio Callbacks" },
-    { k: "04 · SECURITY & RESILIENCE", v: "HMAC-SHA1 Signatures · 40 Automated Tests" },
+    { k: "04 · SECURITY & RESILIENCE", v: "HMAC-SHA1 Signatures · 47 Automated Tests" },
     { k: "05 · ZERO-FRICTION DEMO", v: "Live US PSTN Hotline + Persistent Web Console" },
   ];
 
@@ -1067,10 +1078,16 @@ async function renderSlidesAndThumbnail(manifest) {
   .diagramWrap {
     flex: 1; display: flex; align-items: center; justify-content: center;
     background: rgba(4, 13, 12, 0.85); border: 1px solid rgba(52, 211, 153, 0.28);
-    border-radius: 14px; padding: 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+    border-radius: 14px; padding: 10px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
     overflow: hidden;
   }
-  .diagramWrap img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .diagramStage {
+    position: relative; height: 100%; aspect-ratio: 1640 / 940; max-width: 100%;
+  }
+  .diagramStage img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .spotlightOverlay {
+    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+  }
   .pillars {
     display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-top: 14px;
   }
@@ -1100,7 +1117,22 @@ async function renderSlidesAndThumbnail(manifest) {
     </div>
   </div>
   <div class="diagramWrap">
-    <img src="${archSvgDataUri}" alt="System Architecture" />
+    <div class="diagramStage">
+      <img src="${archSvgDataUri}" alt="System Architecture" />
+      <svg class="spotlightOverlay" viewBox="0 0 1640 940" preserveAspectRatio="xMidYMid meet">
+        <defs>
+          <mask id="spotMask">
+            <rect x="0" y="0" width="1640" height="940" fill="white" />
+            <rect x="84" y="34" width="1512" height="74" rx="10" fill="black" />
+            <rect x="${ph.focusRect.x}" y="${ph.focusRect.y}" width="${ph.focusRect.w}" height="${ph.focusRect.h}" rx="16" fill="black" />
+          </mask>
+        </defs>
+        <rect x="0" y="0" width="1640" height="940" fill="rgba(3, 9, 8, 0.56)" mask="url(#spotMask)" />
+        <rect x="${ph.focusRect.x}" y="${ph.focusRect.y}" width="${ph.focusRect.w}" height="${ph.focusRect.h}" rx="16" fill="none" stroke="${ph.accent}" stroke-width="4" />
+        <rect x="${ph.focusRect.x + 16}" y="${ph.focusRect.y - 16}" width="496" height="28" rx="6" fill="#061412" stroke="${ph.accent}" stroke-width="1.8" />
+        <text x="${ph.focusRect.x + 264}" y="${ph.focusRect.y + 3}" text-anchor="middle" font-family="SF Mono, Menlo, monospace" font-size="13" font-weight="800" fill="${ph.accent}">${escapeHtml(ph.focusRect.label)}</text>
+      </svg>
+    </div>
   </div>
   <div class="pillars">
     ${pillars
@@ -1295,7 +1327,8 @@ async function renderSlidesAndThumbnail(manifest) {
     line-height: 1.3; white-space: nowrap;
   }
   .bottomRow {
-    display: flex; align-items: center; justify-content: space-between; gap: 24px;
+    display: flex; align-items: center; justify-content: flex-start; gap: 24px;
+    padding-right: 220px;
   }
   .callBox {
     display: inline-flex; align-items: center; gap: 16px;
@@ -1311,7 +1344,7 @@ async function renderSlidesAndThumbnail(manifest) {
     font-family: "SF Mono", Menlo, monospace; font-size: 32px; font-weight: 900;
     color: #ffffff; letter-spacing: 0.03em;
   }
-  .chips { display: flex; gap: 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
   .chip {
     font-family: "SF Mono", Menlo, monospace; font-size: 14px; font-weight: 700;
     color: #fef3c7; background: rgba(245, 166, 35, 0.18);
@@ -1332,6 +1365,11 @@ async function renderSlidesAndThumbnail(manifest) {
       <div class="kicker">4 AI CALLERS · 1 LIVE PHONE CALL</div>
       <div class="h1">MIDNIGHT<br /><span>SWITCHBOARD</span></div>
       <div class="tagline">Hot-Patch 4 Neural Voices via DTMF · Survive Voice-Lock · Get Called Back</div>
+      <div class="chips">
+        <div class="chip">ELEVENLABS</div>
+        <div class="chip">DEEPGRAM AURA-2</div>
+        <div class="chip">GEMINI 2.5</div>
+      </div>
     </div>
     <div class="bottomRow">
       <div class="callBox">
@@ -1339,11 +1377,6 @@ async function renderSlidesAndThumbnail(manifest) {
           <div class="callLabel">LIVE HOTLINE</div>
           <div class="callNum">${escapeHtml(LIVE_PHONE_DISPLAY)}</div>
         </div>
-      </div>
-      <div class="chips">
-        <div class="chip">ELEVENLABS</div>
-        <div class="chip">DEEPGRAM AURA-2</div>
-        <div class="chip">GEMINI 2.5</div>
       </div>
     </div>
   </div>
@@ -1774,9 +1807,8 @@ async function assembleMasterVideo(manifest, narrMeta, sfxFiles, slideAssets) {
 
   audioFilters.push(
     `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=first:dropout_transition=0:normalize=0,` +
-      `alimiter=limit=0.95,` +
-      `loudnorm=I=-16:TP=-1.5:LRA=8,` +
-      `volume=4.0dB,alimiter=limit=0.92[aout]`
+      `loudnorm=I=-16:TP=-1.5:LRA=11,` +
+      `alimiter=limit=0.87:level=false:attack=5:release=50[aout]`
   );
 
   const audioFilterScript = path.join(WORK_DIR, "audio-filter.txt");
@@ -1941,6 +1973,9 @@ async function main() {
   console.log(`   SRT       : ${srtPath}`);
   console.log(`   Thumbnail : ${slideAssets.thumbOut}`);
   console.log(`   Frames    : ${PREVIEW_DIR}`);
+  if (finalDur >= 175) {
+    console.warn(`⚠️ WARNING: Final duration ${finalDur.toFixed(2)}s exceeds 175s target budget!`);
+  }
 }
 
 main().catch((err) => {

@@ -124,6 +124,7 @@ export function App() {
             transcript={sb.displayTranscript}
             streamingText={sb.streamingText}
             streamingLineId={sb.streamingLineId}
+            consoleNotice={sb.consoleNotice}
             onSendPrompt={sb.sendPrompt}
             onSendDtmf={sb.sendDtmf}
             onSwitchLine={sb.switchLine}

@@ -8,6 +8,11 @@ import type {
   TranscriptEntry,
 } from "@shared/types";
 import { switchboardAudio } from "../audio/switchboardAudio";
+import {
+  bindTwilioCallLifecycle,
+  DESK_MONITOR_FALLBACK_NOTICE,
+  type TwilioCallLifecycleHandle,
+} from "./twilioCallLifecycle";
 
 const TAB_SESSION_STORAGE_KEY = "station9_tab_session_id";
 const LEGACY_LOCAL_STORAGE_KEY = "station9_switchboard_session_id";
@@ -88,6 +93,7 @@ export interface SwitchboardController {
   muted: boolean;
   trunkPhoneNumber: string | null;
   liveTrunkReady: boolean;
+  consoleNotice: string | null;
   outboundNotice: { ok: boolean; text: string } | null;
   displayRemainingSeconds: number;
   showIntro: boolean;
@@ -122,6 +128,7 @@ export function useSwitchboard(): SwitchboardController {
   const [muted, setMuted] = useState(false);
   const [trunkPhoneNumber, setTrunkPhoneNumber] = useState<string | null>(null);
   const [liveTrunkReady, setLiveTrunkReady] = useState(false);
+  const [consoleNotice, setConsoleNotice] = useState<string | null>(null);
   const [outboundNotice, setOutboundNotice] = useState<{
     ok: boolean;
     text: string;
@@ -145,9 +152,11 @@ export function useSwitchboard(): SwitchboardController {
   // 真实 @twilio/voice-sdk 软电话引用（配置公网 HTTPS + Twilio 凭证时自动激活）
   const twilioDeviceRef = useRef<Device | null>(null);
   const activeTwilioCallRef = useRef<Call | null>(null);
+  const activeTwilioLifecycleRef = useRef<TwilioCallLifecycleHandle | null>(null);
   const incomingTwilioCallRef = useRef<Call | null>(null);
   const twilioIdentityRef = useRef<string | null>(null);
   const twilioLiveVoiceReadyRef = useRef(false);
+  const callAttemptIdRef = useRef(0);
 
   const speechSupported =
     typeof window !== "undefined" &&
@@ -218,6 +227,8 @@ export function useSwitchboard(): SwitchboardController {
   }, []);
 
   const destroyTwilioDevice = useCallback(() => {
+    activeTwilioLifecycleRef.current?.markManualEnd();
+    activeTwilioLifecycleRef.current = null;
     try {
       activeTwilioCallRef.current?.disconnect();
     } catch {
@@ -241,28 +252,202 @@ export function useSwitchboard(): SwitchboardController {
     twilioLiveVoiceReadyRef.current = false;
   }, []);
 
-  const attachLiveTwilioCallHandlers = useCallback((call: Call) => {
-    activeTwilioCallRef.current = call;
-
-    call.on("accept", () => {
-      setInCall(true);
-      setIsSpeaking(false);
-    });
-
-    const handleEnd = () => {
-      if (activeTwilioCallRef.current === call) {
-        activeTwilioCallRef.current = null;
+  const connectLocalConsoleCall = useCallback(
+    (current: SessionState, targetLine: LineId, callbackPlan: CallbackPlan | null) => {
+      if (relayWsRef.current) {
+        const previousWs = relayWsRef.current;
+        relayWsRef.current = null;
+        previousWs.close();
       }
-      setInCall(false);
-      setIsSpeaking(false);
-      setStreamingText("");
-    };
 
-    call.on("disconnect", handleEnd);
-    call.on("cancel", handleEnd);
-    call.on("reject", handleEnd);
-    call.on("error", handleEnd);
-  }, []);
+      const ws = new WebSocket(
+        getWsUrl(
+          `/ws/conversation-relay?sessionId=${encodeURIComponent(current.sessionId)}`
+        )
+      );
+      relayWsRef.current = ws;
+      relayActiveLineRef.current = targetLine;
+      currentUtteranceRef.current = "";
+      setStreamingText("");
+      setStreamingLineId(targetLine);
+      setIsThinking(false);
+
+      ws.onopen = () => {
+        if (relayWsRef.current !== ws) {
+          ws.close();
+          return;
+        }
+        inCallRef.current = true;
+        setInCall(true);
+        const customParameters: Record<string, string> = {
+          sessionId: current.sessionId,
+          callerId: `web:${current.sessionId}`,
+          initialLine: String(targetLine),
+          clientMode: "local",
+        };
+        if (callbackPlan) {
+          customParameters.callback = "true";
+          customParameters.npcId = callbackPlan.npcId;
+        }
+
+        ws.send(
+          JSON.stringify({
+            type: "setup",
+            callSid: `ST9_${Date.now()}`,
+            sessionId: current.sessionId,
+            from: `web:${current.sessionId}`,
+            to: "switchboard",
+            customParameters,
+          })
+        );
+      };
+
+      ws.onmessage = (ev) => {
+        if (relayWsRef.current !== ws) return;
+        try {
+          const frame = JSON.parse(ev.data) as {
+            type: string;
+            token?: string;
+            last?: boolean;
+            lang?: string;
+            ttsLanguage?: string;
+            lineId?: number;
+          };
+          if (frame.type === "language") {
+            const mapped = langToLineId(frame.ttsLanguage);
+            if (mapped) {
+              relayActiveLineRef.current = mapped;
+              setStreamingLineId(mapped);
+            }
+            return;
+          }
+          if (frame.type === "text") {
+            const explicitLine = [1, 2, 3, 4].includes(Number(frame.lineId))
+              ? (Number(frame.lineId) as LineId)
+              : null;
+            const resolvedLineId: LineId =
+              explicitLine ||
+              langToLineId(frame.lang) ||
+              relayActiveLineRef.current ||
+              sessionRef.current?.activeLine ||
+              targetLine;
+            relayActiveLineRef.current = resolvedLineId;
+
+            if (frame.token) {
+              setIsThinking(false);
+              setStreamingLineId(resolvedLineId);
+              currentUtteranceRef.current += frame.token;
+              setStreamingText(currentUtteranceRef.current);
+            }
+            if (frame.last) {
+              setIsThinking(false);
+              const spoken = currentUtteranceRef.current.trim();
+              currentUtteranceRef.current = "";
+              setStreamingText("");
+              setStreamingLineId(null);
+              if (spoken) {
+                setIsSpeaking(true);
+                switchboardAudio.speakAsLine(resolvedLineId, spoken, () => {
+                  setIsSpeaking(false);
+                });
+              }
+            }
+          }
+        } catch {
+          // 忽略非法帧
+        }
+      };
+
+      ws.onclose = () => {
+        if (relayWsRef.current !== ws) return;
+        relayWsRef.current = null;
+        inCallRef.current = false;
+        setInCall(false);
+        setIsSpeaking(false);
+        setIsThinking(false);
+        setStreamingText("");
+        setStreamingLineId(null);
+        switchboardAudio.stopSpeech();
+      };
+    },
+    []
+  );
+
+  const fallbackToDeskMonitor = useCallback(
+    (
+      current: SessionState,
+      targetLine: LineId,
+      callbackPlan: CallbackPlan | null,
+      attemptId: number
+    ) => {
+      if (attemptId !== callAttemptIdRef.current) return;
+      twilioLiveVoiceReadyRef.current = false;
+      activeTwilioCallRef.current = null;
+      activeTwilioLifecycleRef.current = null;
+      setConsoleNotice(DESK_MONITOR_FALLBACK_NOTICE);
+      connectLocalConsoleCall(current, targetLine, callbackPlan);
+    },
+    [connectLocalConsoleCall]
+  );
+
+  const attachLiveTwilioCallHandlers = useCallback(
+    (
+      call: Call,
+      fallbackContext: {
+        session: SessionState;
+        targetLine: LineId;
+        callbackPlan: CallbackPlan | null;
+        attemptId: number;
+      }
+    ) => {
+      activeTwilioCallRef.current = call;
+
+      const handle = bindTwilioCallLifecycle(call, {
+        onAccepted: () => {
+          if (fallbackContext.attemptId !== callAttemptIdRef.current) return;
+          inCallRef.current = true;
+          setInCall(true);
+          setIsSpeaking(false);
+          setConsoleNotice(null);
+        },
+        onPreAcceptFallback: () => {
+          if (activeTwilioCallRef.current === call) {
+            activeTwilioCallRef.current = null;
+          }
+          if (activeTwilioLifecycleRef.current === handle) {
+            activeTwilioLifecycleRef.current = null;
+          }
+          fallbackToDeskMonitor(
+            fallbackContext.session,
+            fallbackContext.targetLine,
+            fallbackContext.callbackPlan,
+            fallbackContext.attemptId
+          );
+        },
+        onEnded: () => {
+          if (activeTwilioCallRef.current === call) {
+            activeTwilioCallRef.current = null;
+          }
+          if (activeTwilioLifecycleRef.current === handle) {
+            activeTwilioLifecycleRef.current = null;
+          }
+          if (relayWsRef.current) {
+            return;
+          }
+          inCallRef.current = false;
+          setInCall(false);
+          setIsSpeaking(false);
+          setStreamingText("");
+        },
+      });
+
+      if (!handle.hasFallbackTriggered()) {
+        activeTwilioLifecycleRef.current = handle;
+      }
+      return handle;
+    },
+    [fallbackToDeskMonitor]
+  );
 
   /**
    * 当后端签发真实 Twilio Access Token 且具备公网 HTTPS 隧道时，
@@ -296,8 +481,12 @@ export function useSwitchboard(): SwitchboardController {
           "@twilio/voice-sdk"
         );
         const device = new TwilioDevice(tokenData.token, {
-          logLevel: 1,
+          logLevel: "silent",
           codecPreferences: [TwilioCall.Codec.Opus, TwilioCall.Codec.PCMU],
+        });
+
+        device.on("error", () => {
+          // 静默捕获设备级错误，交由通话生命周期降级逻辑无缝切至总机台监控线路
         });
 
         device.on("incoming", (incomingCall: Call) => {
@@ -545,127 +734,12 @@ export function useSwitchboard(): SwitchboardController {
     setShowIntro(false);
   }, []);
 
-  const connectLocalConsoleCall = useCallback(
-    (current: SessionState, targetLine: LineId, callbackPlan: CallbackPlan | null) => {
-      if (relayWsRef.current) {
-        relayWsRef.current.close();
-        relayWsRef.current = null;
-      }
-
-      const ws = new WebSocket(
-        getWsUrl(
-          `/ws/conversation-relay?sessionId=${encodeURIComponent(current.sessionId)}`
-        )
-      );
-      relayWsRef.current = ws;
-      relayActiveLineRef.current = targetLine;
-      currentUtteranceRef.current = "";
-      setStreamingText("");
-      setStreamingLineId(targetLine);
-      setIsThinking(false);
-
-      ws.onopen = () => {
-        inCallRef.current = true;
-        setInCall(true);
-        const customParameters: Record<string, string> = {
-          sessionId: current.sessionId,
-          callerId: `web:${current.sessionId}`,
-          initialLine: String(targetLine),
-          clientMode: "local",
-        };
-        if (callbackPlan) {
-          customParameters.callback = "true";
-          customParameters.npcId = callbackPlan.npcId;
-        }
-
-        ws.send(
-          JSON.stringify({
-            type: "setup",
-            callSid: `ST9_${Date.now()}`,
-            sessionId: current.sessionId,
-            from: `web:${current.sessionId}`,
-            to: "switchboard",
-            customParameters,
-          })
-        );
-      };
-
-      ws.onmessage = (ev) => {
-        try {
-          const frame = JSON.parse(ev.data) as {
-            type: string;
-            token?: string;
-            last?: boolean;
-            lang?: string;
-            ttsLanguage?: string;
-            lineId?: number;
-          };
-          if (frame.type === "language") {
-            const mapped = langToLineId(frame.ttsLanguage);
-            if (mapped) {
-              relayActiveLineRef.current = mapped;
-              setStreamingLineId(mapped);
-            }
-            return;
-          }
-          if (frame.type === "text") {
-            const explicitLine = [1, 2, 3, 4].includes(Number(frame.lineId))
-              ? (Number(frame.lineId) as LineId)
-              : null;
-            const resolvedLineId: LineId =
-              explicitLine ||
-              langToLineId(frame.lang) ||
-              relayActiveLineRef.current ||
-              sessionRef.current?.activeLine ||
-              targetLine;
-            relayActiveLineRef.current = resolvedLineId;
-
-            if (frame.token) {
-              setIsThinking(false);
-              setStreamingLineId(resolvedLineId);
-              currentUtteranceRef.current += frame.token;
-              setStreamingText(currentUtteranceRef.current);
-            }
-            if (frame.last) {
-              setIsThinking(false);
-              const spoken = currentUtteranceRef.current.trim();
-              currentUtteranceRef.current = "";
-              setStreamingText("");
-              setStreamingLineId(null);
-              if (spoken) {
-                setIsSpeaking(true);
-                switchboardAudio.speakAsLine(resolvedLineId, spoken, () => {
-                  setIsSpeaking(false);
-                });
-              }
-            }
-          }
-        } catch {
-          // 忽略非法帧
-        }
-      };
-
-      ws.onclose = () => {
-        inCallRef.current = false;
-        setInCall(false);
-        setIsSpeaking(false);
-        setIsThinking(false);
-        setStreamingText("");
-        setStreamingLineId(null);
-        switchboardAudio.stopSpeech();
-        if (relayWsRef.current === ws) {
-          relayWsRef.current = null;
-        }
-      };
-    },
-    []
-  );
-
   const pickUp = useCallback(
     (opts?: PickUpOptions) => {
       const current = sessionRef.current;
       if (!current) return;
 
+      const attemptId = ++callAttemptIdRef.current;
       const callbackPlan = opts?.callbackPlan || null;
       const targetLine: LineId = callbackPlan
         ? callbackPlan.lineId
@@ -689,6 +763,8 @@ export function useSwitchboard(): SwitchboardController {
         !opts?.forceLocalConsole &&
         !(callbackPlan && callbackPlan.mode === "local")
       ) {
+        inCallRef.current = true;
+        setInCall(true);
         void (async () => {
           try {
             const call = await device.connect({
@@ -698,11 +774,23 @@ export function useSwitchboard(): SwitchboardController {
                 lineId: String(targetLine),
               },
             });
-            attachLiveTwilioCallHandlers(call);
-            setInCall(true);
+            if (attemptId !== callAttemptIdRef.current) {
+              try {
+                call.disconnect();
+              } catch {
+                // 忽略过期通话清理异常
+              }
+              return;
+            }
+            attachLiveTwilioCallHandlers(call, {
+              session: current,
+              targetLine,
+              callbackPlan,
+              attemptId,
+            });
           } catch {
             // 麦克风权限拒绝或公网隧道临时波动时，平滑降级本地交互台
-            connectLocalConsoleCall(current, targetLine, callbackPlan);
+            fallbackToDeskMonitor(current, targetLine, callbackPlan, attemptId);
           }
         })();
         return;
@@ -710,10 +798,11 @@ export function useSwitchboard(): SwitchboardController {
 
       connectLocalConsoleCall(current, targetLine, callbackPlan);
     },
-    [attachLiveTwilioCallHandlers, connectLocalConsoleCall]
+    [attachLiveTwilioCallHandlers, connectLocalConsoleCall, fallbackToDeskMonitor]
   );
 
   const hangUp = useCallback(() => {
+    callAttemptIdRef.current += 1;
     clearDialTimers();
     switchboardAudio.playPatchClick();
     switchboardAudio.stopSpeech();
@@ -725,6 +814,10 @@ export function useSwitchboard(): SwitchboardController {
       recognitionRef.current.stop();
       setIsListening(false);
     }
+    if (activeTwilioLifecycleRef.current) {
+      activeTwilioLifecycleRef.current.markManualEnd();
+      activeTwilioLifecycleRef.current = null;
+    }
     if (activeTwilioCallRef.current) {
       try {
         activeTwilioCallRef.current.disconnect();
@@ -734,8 +827,9 @@ export function useSwitchboard(): SwitchboardController {
       activeTwilioCallRef.current = null;
     }
     if (relayWsRef.current) {
-      relayWsRef.current.close();
+      const ws = relayWsRef.current;
       relayWsRef.current = null;
+      ws.close();
     }
     inCallRef.current = false;
     setInCall(false);
@@ -982,23 +1076,36 @@ export function useSwitchboard(): SwitchboardController {
 
   const answerIncoming = useCallback(() => {
     switchboardAudio.unlock();
+    const plan = incomingRing;
+    const current = sessionRef.current;
     // 若有真实 Twilio Voice Outbound 来电，直接接听真语音通话
-    if (incomingTwilioCallRef.current) {
+    if (incomingTwilioCallRef.current && current) {
+      const attemptId = ++callAttemptIdRef.current;
       const call = incomingTwilioCallRef.current;
+      const targetLine: LineId = plan?.lineId || current.activeLine;
       incomingTwilioCallRef.current = null;
       switchboardAudio.stopRing();
       switchboardAudio.playPatchClick();
       setIncomingRing(null);
       setShowIntro(false);
-      attachLiveTwilioCallHandlers(call);
-      call.accept();
+      inCallRef.current = true;
       setInCall(true);
+      attachLiveTwilioCallHandlers(call, {
+        session: current,
+        targetLine,
+        callbackPlan: plan,
+        attemptId,
+      });
+      try {
+        call.accept();
+      } catch {
+        fallbackToDeskMonitor(current, targetLine, plan, attemptId);
+      }
       return;
     }
 
-    const plan = incomingRing;
     pickUp({ callbackPlan: plan, forceLocalConsole: plan?.mode === "local" });
-  }, [attachLiveTwilioCallHandlers, incomingRing, pickUp]);
+  }, [attachLiveTwilioCallHandlers, fallbackToDeskMonitor, incomingRing, pickUp]);
 
   const dismissIncoming = useCallback(() => {
     if (incomingTwilioCallRef.current) {
@@ -1077,6 +1184,7 @@ export function useSwitchboard(): SwitchboardController {
       }
       switchboardAudio.stopRing();
       setIncomingRing(null);
+      setConsoleNotice(null);
       setOutboundNotice(null);
       setOptimisticEntry(null);
       setIsThinking(false);
@@ -1117,6 +1225,7 @@ export function useSwitchboard(): SwitchboardController {
     muted,
     trunkPhoneNumber,
     liveTrunkReady,
+    consoleNotice,
     outboundNotice,
     displayRemainingSeconds,
     showIntro,
