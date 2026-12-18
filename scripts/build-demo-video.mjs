@@ -95,11 +95,11 @@ function formatTextForTts(canonicalText) {
 const NARRATION_CUES = [
   {
     id: "N1",
-    text: "That's a live neural phone call — not a chatbot. Welcome to Midnight Switchboard, powered by Twilio ConversationRelay. Press 1 to 4 to hot-patch four callers.",
+    text: "Live neural phone call — not a chatbot. Welcome to Midnight Switchboard on ConversationRelay. Press 1 to 4 to hot-patch four callers.",
   },
   {
     id: "N3",
-    text: "One unbroken call. ConversationRelay swaps neural voices and isolated line memories in milliseconds. Push Dr. Vance past 80 percent panic to trigger DTMF-only lock.",
+    text: "One unbroken call — swapping neural voices and line memories in milliseconds. Push Dr. Vance past 80 percent panic to trigger DTMF-only lock.",
   },
   {
     id: "N5",
@@ -107,7 +107,7 @@ const NARRATION_CUES = [
   },
   {
     id: "N6",
-    text: "Earn Kai's trust on Line 3 to unlock 742#, then dial it into O-0 on Line 4.",
+    text: "Earn Kai's trust on Line 3 for 742#, then dial it into O-0 on Line 4.",
   },
   {
     id: "N7",
@@ -115,23 +115,23 @@ const NARRATION_CUES = [
   },
   {
     id: "N8",
-    text: "Want the live phone experience? Open Station Settings and dial +1 (229) 321-5933 directly for ElevenLabs ConversationRelay.",
+    text: "Want the live phone? Dial +1 (229) 321-5933 in Station Settings.",
   },
   {
     id: "N9",
-    text: "Under the hood: PSTN and Twilio Voice SDK calls hit our HMAC-verified Express TwiML server, opening ConversationRelay with Deepgram Nova-3 and four ElevenLabs Flash 2.5 voices.",
+    text: "PSTN and Voice SDK hit our HMAC-verified TwiML server into ConversationRelay with Nova-3 and four ElevenLabs voices.",
   },
   {
     id: "N10",
-    text: "The multi-persona state machine streams via Gemini 2.5 Flash with zero thinking budget, auto-failing over to Groq Qwen and a local guardrail.",
+    text: "The state machine streams Gemini 2.5 Flash with zero thinking budget, failing over to Groq Qwen and a local guardrail.",
   },
   {
     id: "N11",
-    text: "SpokenStreamFilter syncs live state deltas to the pre-warmed Deepgram Aura Two web console and E.164-guarded Twilio Outbound Calls.",
+    text: "SpokenStreamFilter syncs deltas to the pre-warmed Aura Two console and E.164-guarded Outbound Calls.",
   },
   {
     id: "N12",
-    text: "Try it live now. Dial +1 (229) 321-5933, or open midnight-46-250-171-153.sslip.io. Open source under MIT.",
+    text: "Try it live: dial +1 (229) 321-5933 or open the web console on screen. Open source under MIT.",
   },
 ].map((cue) => ({
   id: cue.id,
@@ -1028,7 +1028,15 @@ async function renderSlidesAndThumbnail(manifest) {
       activeIdx: 2,
       accent: "#38bdf8",
       // Highlights Boxes 06 Web Companion, 07 Outbound Callbacks & Return Bus
-      focusRect: { x: 34, y: 526, w: 1576, h: 360, label: "ACTIVE FOCUS · 06–07 WEB CONSOLE & OUTBOUND CALLBACKS" },
+      focusRect: {
+        x: 34,
+        y: 572,
+        w: 1576,
+        h: 314,
+        label: "ACTIVE FOCUS · 06–07 WEB & OUTBOUND",
+        badgeX: 1214,
+        badgeW: 376,
+      },
     },
   ];
 
@@ -1129,8 +1137,8 @@ async function renderSlidesAndThumbnail(manifest) {
         </defs>
         <rect x="0" y="0" width="1640" height="940" fill="rgba(3, 9, 8, 0.56)" mask="url(#spotMask)" />
         <rect x="${ph.focusRect.x}" y="${ph.focusRect.y}" width="${ph.focusRect.w}" height="${ph.focusRect.h}" rx="16" fill="none" stroke="${ph.accent}" stroke-width="4" />
-        <rect x="${ph.focusRect.x + 16}" y="${ph.focusRect.y - 16}" width="496" height="28" rx="6" fill="#061412" stroke="${ph.accent}" stroke-width="1.8" />
-        <text x="${ph.focusRect.x + 264}" y="${ph.focusRect.y + 3}" text-anchor="middle" font-family="SF Mono, Menlo, monospace" font-size="13" font-weight="800" fill="${ph.accent}">${escapeHtml(ph.focusRect.label)}</text>
+        <rect x="${ph.focusRect.badgeX ?? ph.focusRect.x + 16}" y="${ph.focusRect.y - 16}" width="${ph.focusRect.badgeW ?? 496}" height="28" rx="6" fill="#061412" stroke="${ph.accent}" stroke-width="1.8" />
+        <text x="${(ph.focusRect.badgeX ?? ph.focusRect.x + 16) + (ph.focusRect.badgeW ?? 496) / 2}" y="${ph.focusRect.y + 3}" text-anchor="middle" font-family="SF Mono, Menlo, monospace" font-size="13" font-weight="800" fill="${ph.accent}">${escapeHtml(ph.focusRect.label)}</text>
       </svg>
     </div>
   </div>
@@ -1884,16 +1892,24 @@ async function assembleMasterVideo(manifest, narrMeta, sfxFiles, slideAssets) {
     finalMp4,
   ]);
 
-  // 8. Export 4 Keyframe PNGs for Visual QA
-  console.log("  Exporting 4 visual QA preview frames...");
+  // 8. Export Visual QA Keyframe PNGs (gameplay + Station Settings + all 3 architecture spotlights + outro)
+  console.log("  Exporting visual QA preview frames...");
   const finalDur = probeDuration(finalMp4);
   const n7Ev = speechEvents.find((e) => e.id === "N7");
+  const n8Ev = speechEvents.find((e) => e.id === "N8");
+  const n9Ev = speechEvents.find((e) => e.id === "N9");
+  const n10Ev = speechEvents.find((e) => e.id === "N10");
+  const n11Ev = speechEvents.find((e) => e.id === "N11");
   const allHandsTime = n7Ev ? n7Ev.start + 1.2 : Math.min(liveTotalDur * 0.72, finalDur * 0.55);
+  const settingsTime = n8Ev ? n8Ev.start + 2.0 : Math.max(1, liveTotalDur - 2.0);
   const frameTimestamps = [
     { name: "frame-01-cold-open-vance.png", t: Math.min(4.2, finalDur * 0.04) },
     { name: "frame-02-all-hands-saved.png", t: allHandsTime },
-    { name: "frame-03-architecture-diagram.png", t: Math.min(liveTotalDur + 4.5, finalDur - 20) },
-    { name: "frame-04-outro-cta-card.png", t: Math.max(1, finalDur - 4.5) },
+    { name: "frame-02b-station-settings.png", t: settingsTime },
+    { name: "frame-03-architecture-diagram.png", t: n9Ev ? n9Ev.start + 2.0 : Math.min(liveTotalDur + 2.5, finalDur - 20) },
+    { name: "frame-03b-architecture-llm.png", t: n10Ev ? n10Ev.start + 2.0 : Math.min(liveTotalDur + 12.0, finalDur - 14) },
+    { name: "frame-03c-architecture-outbound.png", t: n11Ev ? n11Ev.start + 2.0 : Math.min(liveTotalDur + 21.0, finalDur - 8) },
+    { name: "frame-04-outro-cta-card.png", t: Math.max(1, finalDur - 3.5) },
   ];
   // Clear any old preview frames before exporting fresh set
   for (const old of fs.readdirSync(PREVIEW_DIR)) {
