@@ -87,7 +87,7 @@ function formatTextForTts(canonicalText) {
     .replace(/\bDTMF-only\b/g, "D-T-M-F only")
     .replace(/\bHMAC-verified\b/g, "H-MAC verified")
     .replace(/\bSpokenStreamFilter\b/g, "Spoken Stream Filter")
-    .replace(/\bE\.164-guarded\b/g, "E-164 guarded")
+    .replace(/\bE\.164\b/g, "E dot one-six-four")
     .replace(/\bNova-3\b/g, "Nova 3")
     .replace(/\bthe # calm chime\b/g, "the pound key calm chime");
 }
@@ -127,7 +127,7 @@ const NARRATION_CUES = [
   },
   {
     id: "N11",
-    text: "SpokenStreamFilter syncs deltas to the pre-warmed Aura Two console and E.164-guarded Outbound Calls.",
+    text: "SpokenStreamFilter syncs deltas to the pre-warmed Aura Two console and guarded outbound calls to your direct U.S. number.",
   },
   {
     id: "N12",
@@ -300,27 +300,40 @@ function trimSentenceText(fullText, keepRatio) {
   return acc.trim();
 }
 
-function prepareClipWithMaxDur(ttsItem, maxSec, overrideSubtitle = null) {
-  if (!maxSec || ttsItem.duration <= maxSec + 0.35) {
+function prepareClipWithMaxDur(ttsItem, opts = {}) {
+  const { minSec = null, maxSec = null, overrideSubtitle = null } = opts;
+  if (!maxSec || ttsItem.duration <= maxSec + 0.15) {
     return {
       file: ttsItem.file,
       duration: ttsItem.duration,
+      rawSourceFile: ttsItem.file,
+      rawSourceDuration: ttsItem.duration,
+      intentionalSentenceCut: false,
+      minSec: null,
       subtitle: overrideSubtitle || ttsItem.text,
     };
   }
-  const silences = probeSilences(ttsItem.file).filter((s) => s.start >= 2.2);
-  let cutAt = maxSec;
-  let bestDist = Infinity;
-  for (const s of silences) {
-    // Prefer a clean natural silence pause near maxSec (up to +1.2s past maxSec or -2.5s before)
-    if (s.start >= maxSec - 2.8 && s.start <= maxSec + 1.3 && s.dur >= 0.22) {
-      const dist = Math.abs(s.start - maxSec);
-      if (dist < bestDist) {
-        bestDist = dist;
-        cutAt = s.start + Math.min(0.14, s.dur * 0.45);
-      }
+  const lowerBound = minSec ?? 2.2;
+  const silences = probeSilences(ttsItem.file).filter(
+    (s) => s.start >= lowerBound && s.start <= maxSec && s.dur >= 0.22
+  );
+  if (silences.length === 0) {
+    throw new Error(
+      `No clean sentence silence boundary found in [${lowerBound.toFixed(2)}s, ${maxSec.toFixed(2)}s] for ${path.basename(ttsItem.file)} (dur=${ttsItem.duration.toFixed(2)}s). Refusing to early-cut speech!`
+    );
+  }
+  // Pick the silence pause closest to the upper sentence boundary inside [lowerBound, maxSec]
+  // so tail clauses are never truncated early.
+  let best = silences[0];
+  let bestDist = Math.abs(best.start - maxSec);
+  for (const s of silences.slice(1)) {
+    const dist = Math.abs(s.start - maxSec);
+    if (dist < bestDist) {
+      best = s;
+      bestDist = dist;
     }
   }
+  const cutAt = best.start + Math.min(0.22, best.dur * 0.45);
   const trimmedPath = ttsItem.file.replace(/\.mp3$/i, "_trim.wav");
   runCmd("ffmpeg", [
     "-y",
@@ -329,7 +342,7 @@ function prepareClipWithMaxDur(ttsItem, maxSec, overrideSubtitle = null) {
     "-t",
     cutAt.toFixed(3),
     "-af",
-    `afade=t=out:st=${Math.max(0, cutAt - 0.08).toFixed(3)}:d=0.08`,
+    `afade=t=out:st=${Math.max(0, cutAt - 0.06).toFixed(3)}:d=0.06`,
     "-ar",
     "48000",
     "-ac",
@@ -337,8 +350,21 @@ function prepareClipWithMaxDur(ttsItem, maxSec, overrideSubtitle = null) {
     trimmedPath,
   ]);
   const actualDur = probeDuration(trimmedPath);
+  if (minSec && actualDur < minSec) {
+    throw new Error(
+      `Sentence-bounded clip ${path.basename(trimmedPath)} (${actualDur.toFixed(3)}s) fell below minSec (${minSec}s)!`
+    );
+  }
   const sub = overrideSubtitle || trimSentenceText(ttsItem.text, actualDur / ttsItem.duration);
-  return { file: trimmedPath, duration: actualDur, subtitle: sub };
+  return {
+    file: trimmedPath,
+    duration: actualDur,
+    rawSourceFile: ttsItem.file,
+    rawSourceDuration: ttsItem.duration,
+    intentionalSentenceCut: true,
+    minSec,
+    subtitle: sub,
+  };
 }
 
 function formatSrtTime(sec) {
@@ -474,41 +500,41 @@ function synthesizeSfx() {
     "-f",
     "lavfi",
     "-i",
-    "aevalsrc=0.22*(sin(2*PI*440*t)+sin(2*PI*480*t))*(0.55+0.45*sin(2*PI*20*t)):s=48000:d=0.95",
+    "aevalsrc=0.22*(sin(2*PI*440*t)+sin(2*PI*480*t))*(0.55+0.45*sin(2*PI*20*t)):s=48000:d=0.85",
     "-af",
-    "afade=t=in:st=0:d=0.02,afade=t=out:st=0.85:d=0.10",
+    "afade=t=in:st=0:d=0.02,afade=t=out:st=0.75:d=0.10",
     "-ac",
     "2",
     ringShortOut,
   ]);
   sfxFiles.ring_short = ringShortOut;
 
-  // Double ring for Incoming Callback (1.70s: 0.65s ring + 0.40s gap + 0.65s ring)
+  // Double ring for Incoming Callback (1.35s: 0.50s ring + 0.35s gap + 0.50s ring)
   const ringCallbackOut = path.join(SFX_DIR, "ring_callback.wav");
   runCmd("ffmpeg", [
     "-y",
     "-f",
     "lavfi",
     "-i",
-    "aevalsrc=(lt(t\\,0.65)+gt(t\\,1.05))*0.24*(sin(2*PI*440*t)+sin(2*PI*480*t))*(0.55+0.45*sin(2*PI*20*t)):s=48000:d=1.70",
+    "aevalsrc=(lt(t\\,0.50)+gt(t\\,0.85))*0.24*(sin(2*PI*440*t)+sin(2*PI*480*t))*(0.55+0.45*sin(2*PI*20*t)):s=48000:d=1.35",
     "-af",
-    "afade=t=in:st=0:d=0.02,afade=t=out:st=1.60:d=0.10",
+    "afade=t=in:st=0:d=0.02,afade=t=out:st=1.25:d=0.10",
     "-ac",
     "2",
     ringCallbackOut,
   ]);
   sfxFiles.ring_callback = ringCallbackOut;
 
-  // Subtle CRT Outro Chime (1.6s warm resonant decay)
+  // Subtle CRT Outro Chime (0.85s warm resonant decay)
   const outroChimeOut = path.join(SFX_DIR, "outro_chime.wav");
   runCmd("ffmpeg", [
     "-y",
     "-f",
     "lavfi",
     "-i",
-    "aevalsrc=0.18*(sin(2*PI*392.0*t)*exp(-1.8*t)+0.7*sin(2*PI*587.33*t)*exp(-2.1*t)+0.5*sin(2*PI*783.99*t)*exp(-2.5*t)):s=48000:d=1.6",
+    "aevalsrc=0.18*(sin(2*PI*392.0*t)*exp(-2.2*t)+0.7*sin(2*PI*587.33*t)*exp(-2.6*t)+0.5*sin(2*PI*783.99*t)*exp(-3.0*t)):s=48000:d=0.85",
     "-af",
-    "afade=t=in:st=0:d=0.03,afade=t=out:st=1.1:d=0.5",
+    "afade=t=in:st=0:d=0.02,afade=t=out:st=0.50:d=0.35",
     "-ac",
     "2",
     outroChimeOut,
@@ -701,23 +727,31 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
       kind: "narrator",
       id: cueId,
       file: cue.file,
+      rawSourceFile: cue.file,
+      rawSourceDuration: cue.duration,
+      intentionalSentenceCut: false,
+      minSec: null,
       rawStart: start,
       duration: cue.duration,
       speaker: null,
       subtitle: cue.subtitle,
     });
-    await page.waitForTimeout(Math.round((cue.duration + 0.35) * 1000));
+    await page.waitForTimeout(Math.round((cue.duration + 0.18) * 1000));
   };
 
   const addCharacter = async (ttsItem, opts = {}) => {
-    const { extraTailMs = 300, maxSec = null, overrideSubtitle = null } =
+    const { extraTailMs = 180, minSec = null, maxSec = null, overrideSubtitle = null } =
       typeof opts === "number" ? { extraTailMs: opts } : opts;
-    const prepared = prepareClipWithMaxDur(ttsItem, maxSec, overrideSubtitle);
+    const prepared = prepareClipWithMaxDur(ttsItem, { minSec, maxSec, overrideSubtitle });
     events.push({
       kind: "character",
       id: `TTS_${ttsItem.seq}`,
       lineId: ttsItem.lineId,
       file: prepared.file,
+      rawSourceFile: prepared.rawSourceFile,
+      rawSourceDuration: prepared.rawSourceDuration,
+      intentionalSentenceCut: prepared.intentionalSentenceCut,
+      minSec: prepared.minSec,
       rawStart: ttsItem.arrivedSec + 0.04,
       duration: prepared.duration,
       speaker: SPEAKER_LABELS[ttsItem.lineId] || `LINE ${ttsItem.lineId}`,
@@ -742,14 +776,14 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
   let currentSpanStart = clipStart;
 
   // --- BEAT 1: COLD OPEN (Intro modal -> Click ANSWER -> Vance real voice -> N1 Hook) ---
-  addSfx("ring_short", nowSec() + 0.1);
-  await page.waitForTimeout(1050);
+  addSfx("ring_short", nowSec() + 0.08);
+  await page.waitForTimeout(900);
 
   const vanceOpenPromise = waitForTts((t) => t.lineId === 1);
   addSfx("patch_click", nowSec());
   await answerBtn.click();
   const vanceOpen = await vanceOpenPromise;
-  await addCharacter(vanceOpen, 350);
+  await addCharacter(vanceOpen, 180);
 
   // Capture crisp live switchboard screenshot for YouTube thumbnail!
   await page.screenshot({ path: path.join(WORK_DIR, "thumb-bg-live.png") });
@@ -758,38 +792,41 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
 
   // --- BEAT 2: 4-LINE MILLISECOND HOT-PATCHING (L2 Elena -> L3 Kai -> L4 O-0 -> N3) ---
 
-  // Line 2: Elena (natural pause barge-in after sentence 2)
+  // Line 2: Elena (full 3-sentence intro ending cleanly after "do not listen to him.")
   const elenaOpenPromise = waitForTts((t) => t.lineId === 2);
   addSfx("dtmf_2", nowSec());
   await page.locator('button[title*="switch to Elena"]').click();
   const elenaOpen = await elenaOpenPromise;
   await addCharacter(elenaOpen, {
-    maxSec: 6.6,
-    extraTailMs: 260,
+    minSec: 7.95,
+    maxSec: 8.65,
+    extraTailMs: 180,
     overrideSubtitle:
       "Operator, Elena Rostova on Line Two. Take a breath. Dr. Vance is having a breakdown—do not listen to him.",
   });
 
-  // Line 3: Kai (natural pause barge-in after Bay Two warning)
+  // Line 3: Kai (full 2-sentence intro ending cleanly after "and Vance is lying about Bay Two.")
   const kaiOpenPromise = waitForTts((t) => t.lineId === 3);
   addSfx("dtmf_3", nowSec());
   await page.locator('button[title*="switch to Kai"]').click();
   const kaiOpen = await kaiOpenPromise;
   await addCharacter(kaiOpen, {
-    maxSec: 8.1,
-    extraTailMs: 260,
+    minSec: 9.20,
+    maxSec: 9.95,
+    extraTailMs: 180,
     overrideSubtitle:
       "Hey—keep your voice down, it's Kai in the maintenance ducts! Elena's security locked the bulkheads and Vance is lying about Bay Two.",
   });
 
-  // Line 4: O-0 (natural pause after epoch rollover status)
+  // Line 4: O-0 (full 2-sentence intro ending cleanly after "Thirteen minutes to epoch rollover.")
   const o0OpenPromise = waitForTts((t) => t.lineId === 4);
   addSfx("dtmf_4", nowSec());
   await page.locator('button[title*="switch to O-0"]').click();
   const o0Open = await o0OpenPromise;
   await addCharacter(o0Open, {
-    maxSec: 5.2,
-    extraTailMs: 300,
+    minSec: 4.50,
+    maxSec: 5.05,
+    extraTailMs: 180,
     overrideSubtitle:
       "Station Nine Core O-Zero online. Thirteen minutes to epoch rollover.",
   });
@@ -814,7 +851,7 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
 
   // Verify the red SHOUTING / PRESS # lock badge is visible
   await page.locator("text=SHOUTING · PRESS # TO CALM DOWN").first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
-  await addCharacter(vanceRage, 350);
+  await addCharacter(vanceRage, 180);
 
   await addNarrator("N5");
 
@@ -833,7 +870,7 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
   }
   const vanceCalm = await vanceCalmPromise;
   // Preserve Dr. Vance's full Bay 2 confession verbatim (never truncate mid-confession)
-  await addCharacter(vanceCalm, { extraTailMs: 320 });
+  await addCharacter(vanceCalm, { extraTailMs: 180 });
 
   // --- BEAT 4: UNLOCK 742# ON LINE 3 & DIAL 742# ON LINE 4 -> ALL HANDS SAVED ---
   await addNarrator("N6");
@@ -843,7 +880,7 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
   await page.locator('button[title*="switch to Kai"]').click();
   const kaiCodeBtn = page.getByRole("button", { name: /I'm on your side.*override code/i });
   await kaiCodeBtn.waitFor({ state: "visible", timeout: 8000 });
-  await page.waitForTimeout(220);
+  await page.waitForTimeout(180);
 
   // Close current span just before Kai's LLM call if LLM takes long; we'll inspect thinking gap automatically
   const kaiAskSec = nowSec();
@@ -853,21 +890,21 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
   await kaiCodeBtn.click();
   const kaiCode = await kaiCodePromise;
 
-  // Trim excess LLM wait (>1.1s) seamlessly if Gemini took >1.1s
-  if (kaiCode.arrivedSec - kaiAskSec > 1.3) {
-    keepSpans.push({ start: currentSpanStart, end: kaiAskSec + 0.65 });
-    currentSpanStart = kaiCode.arrivedSec - 0.15;
+  // Trim excess LLM wait (>1.0s) seamlessly if Gemini took >1.0s
+  if (kaiCode.arrivedSec - kaiAskSec > 1.0) {
+    keepSpans.push({ start: currentSpanStart, end: kaiAskSec + 0.50 });
+    currentSpanStart = kaiCode.arrivedSec - 0.12;
   }
-  await addCharacter(kaiCode, { extraTailMs: 300 });
+  await addCharacter(kaiCode, { extraTailMs: 180 });
 
   // Switch to Line 4 (O-0) and dial 7-4-2-# via the physical DTMF keypad buttons (tactile-key)!
   addSfx("dtmf_4", nowSec());
   await page.locator('button[title*="switch to O-0"]').click();
-  await page.waitForTimeout(450);
+  await page.waitForTimeout(250);
 
   const dialStartSec = nowSec();
   const o0EndingPromise = waitForTts(
-    (t) => t.lineId === 4 && t.arrivedSec > dialStartSec + 0.6
+    (t) => t.lineId === 4 && t.arrivedSec > dialStartSec + 0.5
   );
 
   // Click exact 12-key tactile keypad digits 7, 4, 2, # visibly (never colliding with PatchBay)
@@ -881,12 +918,12 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
     const btn = page.locator("button.tactile-key", { hasText: k.sub }).first();
     addSfx(k.sfx, nowSec());
     await btn.click();
-    await page.waitForTimeout(280);
+    await page.waitForTimeout(210);
   }
 
   const o0Ending = await o0EndingPromise;
   await page.locator("text=ALL HANDS SAVED").first().waitFor({ state: "visible", timeout: 8000 });
-  await addCharacter(o0Ending, { extraTailMs: 320 });
+  await addCharacter(o0Ending, { extraTailMs: 180 });
 
   // --- BEAT 5: ALL HANDS SAVED + PROACTIVE NPC CALLBACK + STATION SETTINGS (+1 (229) 321-5933) ---
   await addNarrator("N7");
@@ -898,25 +935,25 @@ async function recordLiveGameplay(narrMeta, sfxFiles) {
   const answerLineBtn = page.getByRole("button", { name: /ANSWER LINE/i });
   await answerLineBtn.waitFor({ state: "visible", timeout: 10000 });
   addSfx("ring_callback", nowSec());
-  await page.waitForTimeout(1750);
+  await page.waitForTimeout(1400);
 
   const cbClickSec = nowSec();
   const kaiCallbackPromise = waitForTts((t) => t.arrivedSec > cbClickSec + 0.05);
   addSfx("patch_click", cbClickSec);
   await answerLineBtn.click();
   const kaiCallback = await kaiCallbackPromise;
-  if (kaiCallback.arrivedSec - cbClickSec > 1.3) {
-    keepSpans.push({ start: currentSpanStart, end: cbClickSec + 0.65 });
-    currentSpanStart = kaiCallback.arrivedSec - 0.15;
+  if (kaiCallback.arrivedSec - cbClickSec > 1.0) {
+    keepSpans.push({ start: currentSpanStart, end: cbClickSec + 0.50 });
+    currentSpanStart = kaiCallback.arrivedSec - 0.12;
   }
   // Preserve Kai's full callback speech and captions verbatim (both sentences intact)
-  await addCharacter(kaiCallback, { extraTailMs: 320 });
+  await addCharacter(kaiCallback, { extraTailMs: 180 });
 
   // Open STATION SETTINGS drawer in right panel to showcase live US Twilio number (+12293215933)
   const settingsBtn = page.getByRole("button", { name: /STATION SETTINGS/i });
   await settingsBtn.click();
   await page.locator("text=Direct Dial Number").first().waitFor({ state: "visible", timeout: 5000 });
-  await page.waitForTimeout(250);
+  await page.waitForTimeout(180);
   await addNarrator("N8");
 
   const finalRecEnd = nowSec();
@@ -1034,8 +1071,8 @@ async function renderSlidesAndThumbnail(manifest) {
         w: 1576,
         h: 314,
         label: "ACTIVE FOCUS · 06–07 WEB & OUTBOUND",
-        badgeX: 1214,
-        badgeW: 376,
+        badgeX: 1266,
+        badgeW: 326,
       },
     },
   ];
@@ -1522,12 +1559,12 @@ async function assembleMasterVideo(manifest, narrMeta, sfxFiles, slideAssets) {
     }
   }
 
-  // 2. Build compacted CFR keep spans by trimming silent gaps (> 0.65s) cleanly
+  // 2. Build compacted CFR keep spans by trimming silent gaps (> 0.55s) cleanly
   //    while keeping every active speech & SFX interval 100% intact.
   const busyIntervals = activeLiveEvents
     .map((ev) => ({
-      start: Math.max(0, ev.cfrStart - 0.10),
-      end: Math.min(manifest.cfrDur, ev.cfrStart + ev.duration + 0.14),
+      start: Math.max(0, ev.cfrStart - 0.08),
+      end: Math.min(manifest.cfrDur, ev.cfrStart + ev.duration + 0.12),
     }))
     .sort((a, b) => a.start - b.start);
 
@@ -1537,7 +1574,7 @@ async function assembleMasterVideo(manifest, narrMeta, sfxFiles, slideAssets) {
       mergedBusy.push({ ...iv });
     } else {
       const last = mergedBusy[mergedBusy.length - 1];
-      if (iv.start <= last.end + 0.50) {
+      if (iv.start <= last.end + 0.35) {
         last.end = Math.max(last.end, iv.end);
       } else {
         mergedBusy.push({ ...iv });
@@ -1556,12 +1593,12 @@ async function assembleMasterVideo(manifest, narrMeta, sfxFiles, slideAssets) {
       }
     }
   }
-  // Ensure clean opening hold (at least 0.35s before first SFX) and clean closing tail
+  // Ensure clean opening hold and clean closing tail
   if (compactedSpans.length > 0 && manifest.keepSpans.length > 0) {
-    compactedSpans[0].start = Math.max(manifest.keepSpans[0].start, compactedSpans[0].start - 0.25);
+    compactedSpans[0].start = Math.max(manifest.keepSpans[0].start, compactedSpans[0].start - 0.15);
     const lastSpan = compactedSpans[compactedSpans.length - 1];
     const origLastEnd = manifest.keepSpans[manifest.keepSpans.length - 1].end;
-    lastSpan.end = Math.min(origLastEnd, lastSpan.end + 0.35);
+    lastSpan.end = Math.min(origLastEnd, lastSpan.end + 0.18);
   }
 
   const liveParts = [];
@@ -1623,10 +1660,10 @@ async function assembleMasterVideo(manifest, narrMeta, sfxFiles, slideAssets) {
 
   // 3. Build Architecture & Outro video segments synchronized to N9, N10, N11, N12
   const slidePlan = [
-    { id: "arch-01", png: slideAssets.slidePaths["arch-01"], narrId: "N9", padBefore: 0.22, padAfter: 0.25 },
-    { id: "arch-02", png: slideAssets.slidePaths["arch-02"], narrId: "N10", padBefore: 0.20, padAfter: 0.25 },
-    { id: "arch-03", png: slideAssets.slidePaths["arch-03"], narrId: "N11", padBefore: 0.20, padAfter: 0.28 },
-    { id: "outro", png: slideAssets.slidePaths.outro, narrId: "N12", padBefore: 0.25, padAfter: 1.05 },
+    { id: "arch-01", png: slideAssets.slidePaths["arch-01"], narrId: "N9", padBefore: 0.16, padAfter: 0.18 },
+    { id: "arch-02", png: slideAssets.slidePaths["arch-02"], narrId: "N10", padBefore: 0.16, padAfter: 0.18 },
+    { id: "arch-03", png: slideAssets.slidePaths["arch-03"], narrId: "N11", padBefore: 0.16, padAfter: 0.18 },
+    { id: "outro", png: slideAssets.slidePaths.outro, narrId: "N12", padBefore: 0.18, padAfter: 0.90 },
   ];
 
   const allVideoParts = [...liveParts];
@@ -1680,6 +1717,10 @@ async function assembleMasterVideo(manifest, narrMeta, sfxFiles, slideAssets) {
       kind: "narrator",
       id: sp.narrId,
       file: cue.file,
+      rawSourceFile: cue.file,
+      rawSourceDuration: cue.duration,
+      intentionalSentenceCut: false,
+      minSec: null,
       start: slideCursor + sp.padBefore,
       duration: cue.duration,
       end: slideCursor + sp.padBefore + cue.duration,
@@ -1692,9 +1733,9 @@ async function assembleMasterVideo(manifest, narrMeta, sfxFiles, slideAssets) {
         kind: "sfx",
         sfxKey: "outro_chime",
         file: sfxFiles.outro_chime,
-        start: slideCursor + sp.padBefore + cue.duration + 0.1,
+        start: slideCursor + sp.padBefore + cue.duration + 0.02,
         duration: probeDuration(sfxFiles.outro_chime),
-        end: slideCursor + sp.padBefore + cue.duration + 0.1 + probeDuration(sfxFiles.outro_chime),
+        end: slideCursor + sp.padBefore + cue.duration + 0.02 + probeDuration(sfxFiles.outro_chime),
       });
     }
 
@@ -1754,6 +1795,50 @@ async function assembleMasterVideo(manifest, narrMeta, sfxFiles, slideAssets) {
   ]);
 
   const actualBaseDur = probeDuration(baseVideoMp4);
+
+  // Programmatic Anti-Truncation & Anti-Overlap Gate across ALL speech tracks
+  let minGapMs = Infinity;
+  let maxTruncationMs = 0;
+  for (let i = 0; i < speechEvents.length; i++) {
+    const ev = speechEvents[i];
+    const sourceDur = probeDuration(ev.file);
+    const renderedClipDur = Math.min(ev.end, actualBaseDur) - ev.start;
+    const truncationMs = Math.max(0, (sourceDur - renderedClipDur) * 1000);
+    if (truncationMs > maxTruncationMs) maxTruncationMs = truncationMs;
+
+    if (renderedClipDur + 0.001 < sourceDur) {
+      throw new Error(
+        `SPEECH TRUNCATION VIOLATION on ${ev.id}: rendered=${renderedClipDur.toFixed(3)}s < source=${sourceDur.toFixed(3)}s`
+      );
+    }
+    if (ev.start + sourceDur > actualBaseDur - 0.05) {
+      throw new Error(
+        `VIDEO END TRUNCATION VIOLATION on ${ev.id}: clipEnd=${(ev.start + sourceDur).toFixed(3)}s > baseDur=${actualBaseDur.toFixed(3)}s`
+      );
+    }
+    if (!ev.intentionalSentenceCut && ev.rawSourceDuration && sourceDur + 0.001 < ev.rawSourceDuration) {
+      throw new Error(
+        `UNEXPECTED CLIP TRIMMING on ${ev.id}: actual=${sourceDur.toFixed(3)}s < rawSource=${ev.rawSourceDuration.toFixed(3)}s`
+      );
+    }
+    if (ev.minSec && sourceDur < ev.minSec) {
+      throw new Error(
+        `EARLY-CUT VIOLATION on ${ev.id}: actual=${sourceDur.toFixed(3)}s < minSec=${ev.minSec.toFixed(3)}s`
+      );
+    }
+    if (i > 0) {
+      const gapMs = (ev.start - speechEvents[i - 1].end) * 1000;
+      if (gapMs < minGapMs) minGapMs = gapMs;
+      if (gapMs < 0) {
+        throw new Error(
+          `AUDIO OVERLAP VIOLATION between ${speechEvents[i - 1].id} and ${ev.id}: gap=${gapMs.toFixed(1)}ms`
+        );
+      }
+    }
+  }
+  console.log(
+    `  [Integrity Gate] Verified ${speechEvents.length} speech tracks: 0 truncation (max=${maxTruncationMs.toFixed(1)}ms), minGap=${minGapMs.toFixed(0)}ms (>=0ms)!`
+  );
 
   // 5. Build SRT captions + subtitle PNG overlay list from speechEvents
   const captionEntries = [];
@@ -1892,9 +1977,39 @@ async function assembleMasterVideo(manifest, narrMeta, sfxFiles, slideAssets) {
     finalMp4,
   ]);
 
-  // 8. Export Visual QA Keyframe PNGs (gameplay + Station Settings + all 3 architecture spotlights + outro)
-  console.log("  Exporting visual QA preview frames...");
+  // 8. Programmatic Duration (<180s) & Broadcast Loudness / Zero-Clipping Gate
   const finalDur = probeDuration(finalMp4);
+  if (finalDur >= 180.0) {
+    throw new Error(
+      `DURATION LIMIT VIOLATION: final MP4 is ${finalDur.toFixed(2)}s (must be strictly < 180.0s)!`
+    );
+  }
+  const loudRes = spawnSync(
+    "ffmpeg",
+    ["-i", finalMp4, "-af", "volumedetect,ebur128=peak=true", "-f", "null", "-"],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+  );
+  const loudStderr = loudRes.stderr || "";
+  const maxVolMatch = loudStderr.match(/max_volume:\s*(-?[0-9.]+)\s*dB/);
+  const lufsMatch = loudStderr.match(/Integrated loudness:\s*[\r\n]+\s*I:\s*(-?[0-9.]+)\s*LUFS/);
+  const tpMatch = loudStderr.match(/True peak:\s*[\r\n]+\s*Peak:\s*(-?[0-9.]+)\s*dBFS/);
+  const maxVolumeDb = maxVolMatch ? Number.parseFloat(maxVolMatch[1]) : null;
+  const integratedLufs = lufsMatch ? Number.parseFloat(lufsMatch[1]) : null;
+  const truePeakDbfs = tpMatch ? Number.parseFloat(tpMatch[1]) : null;
+  if (maxVolumeDb === null || truePeakDbfs === null) {
+    throw new Error("Could not measure final MP4 loudness/true-peak metrics.");
+  }
+  if (maxVolumeDb > -1.0 || truePeakDbfs > -1.0) {
+    throw new Error(
+      `CLIPPING GATE VIOLATION: max_volume=${maxVolumeDb} dB, True Peak=${truePeakDbfs} dBFS (must both be <= -1.0 dB/dBFS)!`
+    );
+  }
+  console.log(
+    `  [Loudness Gate] Passed: I=${integratedLufs} LUFS, True Peak=${truePeakDbfs} dBFS, max_volume=${maxVolumeDb} dB (<=-1.0), duration=${finalDur.toFixed(2)}s (<180s)`
+  );
+
+  // 9. Export Visual QA Keyframe PNGs (gameplay + Station Settings + all 3 architecture spotlights + outro)
+  console.log("  Exporting visual QA preview frames...");
   const n7Ev = speechEvents.find((e) => e.id === "N7");
   const n8Ev = speechEvents.find((e) => e.id === "N8");
   const n9Ev = speechEvents.find((e) => e.id === "N9");
@@ -1944,12 +2059,21 @@ async function assembleMasterVideo(manifest, narrMeta, sfxFiles, slideAssets) {
         liveGameplaySec: liveTotalDur,
         speechEventCount: speechEvents.length,
         captionCount: captionEntries.length,
+        integrityGate: {
+          passed: true,
+          minGapMs: Number(minGapMs.toFixed(1)),
+          maxTruncationMs: Number(maxTruncationMs.toFixed(2)),
+          integratedLufs,
+          truePeakDbfs,
+          maxVolumeDb,
+        },
         speechEvents: speechEvents.map((e) => ({
           id: e.id,
           kind: e.kind,
           start: Number(e.start.toFixed(2)),
           end: Number(e.end.toFixed(2)),
           duration: Number(e.duration.toFixed(2)),
+          sourceDuration: Number(probeDuration(e.file).toFixed(2)),
           speaker: e.speaker,
         })),
       },
@@ -1989,8 +2113,8 @@ async function main() {
   console.log(`   SRT       : ${srtPath}`);
   console.log(`   Thumbnail : ${slideAssets.thumbOut}`);
   console.log(`   Frames    : ${PREVIEW_DIR}`);
-  if (finalDur >= 175) {
-    console.warn(`⚠️ WARNING: Final duration ${finalDur.toFixed(2)}s exceeds 175s target budget!`);
+  if (finalDur >= 178) {
+    console.warn(`⚠️ WARNING: Final duration ${finalDur.toFixed(2)}s is close to 180s ceiling!`);
   }
 }
 
