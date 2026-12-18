@@ -69,26 +69,25 @@ load_keychain_secret() {
   fi
 }
 
-# Twilio Hackathon runtime credentials
-load_keychain_secret "TWILIO_ACCOUNT_SID"    "trinity.twilio-hackathon.account-sid"   "${KEYCHAIN_TWILIO_ACCOUNT:-}"
-load_keychain_secret "TWILIO_AUTH_TOKEN"     "trinity.twilio-hackathon.auth-token"    "${KEYCHAIN_TWILIO_ACCOUNT:-}"
-load_keychain_secret "TWILIO_API_KEY"        "trinity.twilio-hackathon.api-key"       "${KEYCHAIN_TWILIO_ACCOUNT:-}"
-load_keychain_secret "TWILIO_API_SECRET"     "trinity.twilio-hackathon.api-secret"    "${KEYCHAIN_TWILIO_ACCOUNT:-}"
-load_keychain_secret "TWILIO_TWIML_APP_SID"  "trinity.twilio-hackathon.twiml-app-sid" "${KEYCHAIN_TWILIO_ACCOUNT:-}"
-load_keychain_secret "TWILIO_PHONE_NUMBER"   "trinity.twilio-hackathon.phone-number"  "${KEYCHAIN_TWILIO_ACCOUNT:-}"
+# Configurable macOS Keychain namespace (override via KEYCHAIN_PREFIX or per-service env vars)
+KEYCHAIN_PREFIX="${KEYCHAIN_PREFIX:-midnight-switchboard}"
+KEYCHAIN_ACCOUNT="${KEYCHAIN_ACCOUNT:-}"
+TWILIO_KC_PREFIX="${KEYCHAIN_TWILIO_PREFIX:-${KEYCHAIN_PREFIX}.twilio}"
 
-# Free-tier high-speed LLM credentials (Gemini primary + Groq fast failover)
-load_keychain_secret "GEMINI_API_KEY"        "trinity.google-ai-studio.free-tier"     "${KEYCHAIN_GEMINI_ACCOUNT:-}"
-load_keychain_secret "GROQ_API_KEY"          "trinity.groq.free-tier"                 "${KEYCHAIN_GROQ_ACCOUNT:-}"
+# Twilio runtime credentials
+load_keychain_secret "TWILIO_ACCOUNT_SID"    "${TWILIO_KC_PREFIX}.account-sid"   "${KEYCHAIN_TWILIO_ACCOUNT:-${KEYCHAIN_ACCOUNT}}"
+load_keychain_secret "TWILIO_AUTH_TOKEN"     "${TWILIO_KC_PREFIX}.auth-token"    "${KEYCHAIN_TWILIO_ACCOUNT:-${KEYCHAIN_ACCOUNT}}"
+load_keychain_secret "TWILIO_API_KEY"        "${TWILIO_KC_PREFIX}.api-key"       "${KEYCHAIN_TWILIO_ACCOUNT:-${KEYCHAIN_ACCOUNT}}"
+load_keychain_secret "TWILIO_API_SECRET"     "${TWILIO_KC_PREFIX}.api-secret"    "${KEYCHAIN_TWILIO_ACCOUNT:-${KEYCHAIN_ACCOUNT}}"
+load_keychain_secret "TWILIO_TWIML_APP_SID"  "${TWILIO_KC_PREFIX}.twiml-app-sid" "${KEYCHAIN_TWILIO_ACCOUNT:-${KEYCHAIN_ACCOUNT}}"
+load_keychain_secret "TWILIO_PHONE_NUMBER"   "${TWILIO_KC_PREFIX}.phone-number"  "${KEYCHAIN_TWILIO_ACCOUNT:-${KEYCHAIN_ACCOUNT}}"
 
-# Neural Web Voice credentials (Deepgram Aura-2 / Aura TTS; supports custom service/account or default Trinity Keychain item)
-DEEPGRAM_KC_SERVICE="${KEYCHAIN_DEEPGRAM_SERVICE:-trinity.deepgram.free-tier}"
-DEEPGRAM_KC_ACCOUNT="${KEYCHAIN_DEEPGRAM_ACCOUNT:-deepgram-project-bf209be9}"
-load_keychain_secret "DEEPGRAM_API_KEY"      "${DEEPGRAM_KC_SERVICE}"                 "${DEEPGRAM_KC_ACCOUNT}"
-load_keychain_secret "DEEPGRAM_API_KEY"      "trinity.deepgram.free-tier"             "${KEYCHAIN_DEEPGRAM_ACCOUNT:-}"
-load_keychain_secret "DEEPGRAM_API_KEY"      "trinity.deepgram.api-key"               "${KEYCHAIN_DEEPGRAM_ACCOUNT:-}"
-load_keychain_secret "DEEPGRAM_API_KEY"      "trinity.deepgram-hackathon.api-key"     "${KEYCHAIN_DEEPGRAM_ACCOUNT:-}"
-load_keychain_secret "DEEPGRAM_API_KEY"      "trinity.deepgram"                       "${KEYCHAIN_DEEPGRAM_ACCOUNT:-}"
+# High-speed LLM credentials (Gemini primary + Groq fast failover)
+load_keychain_secret "GEMINI_API_KEY"        "${KEYCHAIN_GEMINI_SERVICE:-${KEYCHAIN_PREFIX}.gemini}" "${KEYCHAIN_GEMINI_ACCOUNT:-${KEYCHAIN_ACCOUNT}}"
+load_keychain_secret "GROQ_API_KEY"          "${KEYCHAIN_GROQ_SERVICE:-${KEYCHAIN_PREFIX}.groq}"     "${KEYCHAIN_GROQ_ACCOUNT:-${KEYCHAIN_ACCOUNT}}"
+
+# Neural Web Voice credentials (Deepgram Aura-2 / Aura TTS)
+load_keychain_secret "DEEPGRAM_API_KEY"      "${KEYCHAIN_DEEPGRAM_SERVICE:-${KEYCHAIN_PREFIX}.deepgram}" "${KEYCHAIN_DEEPGRAM_ACCOUNT:-${KEYCHAIN_ACCOUNT}}"
 
 if [[ "${1:-}" == "--check" ]]; then
   for var in \

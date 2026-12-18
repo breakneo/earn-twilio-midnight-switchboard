@@ -30,6 +30,7 @@ interface SwitchboardDeckProps {
   transcript: TranscriptEntry[];
   streamingText: string;
   streamingLineId: LineId | null;
+  consoleNotice?: string | null;
   onSendPrompt: (text: string) => void;
   onSendDtmf: (digit: string) => void;
   onSwitchLine: (lineId: LineId) => void;
@@ -370,6 +371,7 @@ export function SwitchboardDeck({
   transcript,
   streamingText,
   streamingLineId,
+  consoleNotice,
   onSendPrompt,
   onSendDtmf,
   onSwitchLine,
@@ -529,6 +531,19 @@ export function SwitchboardDeck({
           </div>
         </div>
       </div>
+
+      {consoleNotice && (
+        <div
+          role="status"
+          data-testid="desk-monitor-notice"
+          className="rounded px-2.5 py-1.5 bg-[#1b1710] border border-[#f5a623]/40 text-[11px] text-[#f5d89f] flex items-center gap-2"
+        >
+          <span className="font-display font-bold tracking-[0.12em] text-[#f5a623] shrink-0">
+            DESK MONITOR
+          </span>
+          <span className="truncate">{consoleNotice}</span>
+        </div>
+      )}
 
       {/* CRT 实时转录卷纸 */}
       <div
