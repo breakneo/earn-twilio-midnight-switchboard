@@ -30,7 +30,10 @@ import { issueVoiceToken } from "./twilio/voiceToken.js";
 import {
   NeuralTtsLruCache,
   synthesizeNeuralSpeech,
+  WARMUP_LINE_IDS,
+  warmupOpeningGreetings,
 } from "./tts/deepgram.js";
+import type { TtsWarmupState } from "./tts/deepgram.js";
 
 export interface SwitchboardServer {
   app: express.Express;
@@ -38,6 +41,7 @@ export interface SwitchboardServer {
   config: AppConfig;
   store: SessionStore;
   telemetry: TelemetryHub;
+  ttsWarmupPromise: Promise<TtsWarmupState> | null;
   close: () => Promise<void>;
 }
 
@@ -98,6 +102,40 @@ export function createSwitchboardServer(
   const telemetry = new TelemetryHub();
   const rateLimiter = new OutboundRateLimiter(config.rateLimitPerMin);
   const ttsCache = new NeuralTtsLruCache();
+  const warmupAbortController = new AbortController();
+  const shouldWarmupTts = Boolean(config.deepgramApiKey && config.ttsWarmup);
+  let ttsWarmupState: TtsWarmupState = {
+    enabled: shouldWarmupTts,
+    inProgress: false,
+    ready: false,
+    total: WARMUP_LINE_IDS.length,
+    cached: 0,
+    failed: 0,
+  };
+
+  // 非阻塞后台预热 4 条线路固定开场白（单句失败仅记 warn 日志，绝不阻塞监听或导致服务异常）
+  let ttsWarmupPromise: Promise<TtsWarmupState> | null = null;
+  if (shouldWarmupTts) {
+    ttsWarmupPromise = warmupOpeningGreetings(config, ttsCache, {
+      fetchImpl: options?.fetchImpl,
+      signal: warmupAbortController.signal,
+      onProgress: (nextState) => {
+        ttsWarmupState = nextState;
+      },
+    }).catch((err) => {
+      console.warn(
+        `[Midnight Switchboard] TTS warmup aborted unexpectedly: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+      ttsWarmupState = {
+        ...ttsWarmupState,
+        inProgress: false,
+        ready: false,
+      };
+      return ttsWarmupState;
+    });
+  }
 
   const app = express();
   app.set("trust proxy", 1);
@@ -121,6 +159,10 @@ export function createSwitchboardServer(
       llmMode: resolveActiveLlmMode(config),
       llmChain: resolveLlmChain(config),
       neuralTtsReady: Boolean(config.deepgramApiKey),
+      ttsWarmupReady: ttsWarmupState.ready,
+      ttsWarmupCached: ttsWarmupState.cached,
+      ttsWarmupTotal: ttsWarmupState.total,
+      ttsWarmupInProgress: ttsWarmupState.inProgress,
       twilioTtsProvider: config.twilioTtsProvider,
       twilioVoiceConfigured: voiceSdkReady,
       twilioOutboundConfigured: pstnNumberReady,
@@ -408,6 +450,7 @@ export function createSwitchboardServer(
   });
 
   const close = async (): Promise<void> => {
+    warmupAbortController.abort();
     for (const client of relayWss.clients) client.terminate();
     for (const client of telemetryWss.clients) client.terminate();
     relayWss.close();
@@ -417,5 +460,5 @@ export function createSwitchboardServer(
     });
   };
 
-  return { app, server, config, store, telemetry, close };
+  return { app, server, config, store, telemetry, ttsWarmupPromise, close };
 }

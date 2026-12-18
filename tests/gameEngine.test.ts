@@ -36,9 +36,11 @@ describe("Midnight Switchboard Game Engine", () => {
     expect(session.npcs[1].enraged).toBe(true);
     expect(session.npcs[1].interruptible).toBe("dtmf");
 
-    // 暴怒状态下语音打断会被怒吼压回
+    // 暴怒状态下语音打断会被怒吼压回（UX-M3-01：使用饱满自然起音短语避免单字 ALL-CAPS 吞音）
     const interrupted = handleInterrupt(session, "Listen to me—");
     expect(interrupted.spokenResponse).toContain("pound");
+    expect(interrupted.spokenResponse).not.toMatch(/^NO!/);
+    expect(interrupted.spokenResponse).toMatch(/^No, wait/i);
     expect(session.npcs[1].interruptible).toBe("dtmf");
 
     // 按 # 发出总机镇定提示音，压低恐慌并恢复 interruptible = "any" 且吐露 Bay 2 真相

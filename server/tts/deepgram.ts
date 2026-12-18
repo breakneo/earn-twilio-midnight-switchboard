@@ -73,10 +73,19 @@ async function fetchDeepgramModelAudio(
   model: string,
   text: string,
   fetchImpl: typeof fetch,
-  timeoutMs: number
+  timeoutMs: number,
+  externalSignal?: AbortSignal
 ): Promise<{ ok: true; audio: Buffer } | { ok: false; status: number }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer);
+      return { ok: false, status: 503 };
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
   const url = `${DEEPGRAM_SPEAK_ENDPOINT}?model=${encodeURIComponent(
     model
   )}&encoding=mp3`;
@@ -107,8 +116,20 @@ async function fetchDeepgramModelAudio(
     return { ok: false, status: 503 };
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
 }
+
+export interface TtsWarmupState {
+  enabled: boolean;
+  inProgress: boolean;
+  ready: boolean;
+  total: number;
+  cached: number;
+  failed: number;
+}
+
+export const WARMUP_LINE_IDS: readonly LineId[] = [1, 2, 3, 4];
 
 /**
  * 通过 Deepgram Aura-2 合成真人电影级角色语音（MP3 二进制流）：
@@ -123,6 +144,7 @@ export async function synthesizeNeuralSpeech(
     fetchImpl?: typeof fetch;
     cache?: NeuralTtsLruCache;
     timeoutMs?: number;
+    signal?: AbortSignal;
   }
 ): Promise<NeuralTtsResult> {
   if (![1, 2, 3, 4].includes(req.lineId)) {
@@ -162,7 +184,8 @@ export async function synthesizeNeuralSpeech(
     profile.deepgramVoices.aura2,
     normalizedText,
     fetchImpl,
-    timeoutMs
+    timeoutMs,
+    options?.signal
   );
 
   if (primary.ok) {
@@ -185,7 +208,8 @@ export async function synthesizeNeuralSpeech(
       profile.deepgramVoices.aura1,
       normalizedText,
       fetchImpl,
-      timeoutMs
+      timeoutMs,
+      options?.signal
     );
     if (fallback.ok) {
       cache?.set(cacheKey, {
@@ -202,4 +226,98 @@ export async function synthesizeNeuralSpeech(
   }
 
   return { ok: false, status: 503, reason: "upstream_unavailable" };
+}
+
+/**
+ * 服务启动异步预热 4 条线路固定开场白至现有 TTS LRU 缓存：
+ * - 单句异常仅打 warn 日志，绝不中断其他线路预热或导致进程崩溃；
+ * - 绝不阻塞 HTTP 端口监听与 /api/health。
+ */
+export async function warmupOpeningGreetings(
+  config: AppConfig,
+  cache: NeuralTtsLruCache,
+  options?: {
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    onProgress?: (state: TtsWarmupState) => void;
+    logger?: Pick<Console, "info" | "warn">;
+  }
+): Promise<TtsWarmupState> {
+  const total = WARMUP_LINE_IDS.length;
+  const logger = options?.logger || console;
+
+  if (!config.deepgramApiKey || !config.ttsWarmup) {
+    const disabledState: TtsWarmupState = {
+      enabled: false,
+      inProgress: false,
+      ready: false,
+      total,
+      cached: 0,
+      failed: 0,
+    };
+    options?.onProgress?.({ ...disabledState });
+    return disabledState;
+  }
+
+  const state: TtsWarmupState = {
+    enabled: true,
+    inProgress: true,
+    ready: false,
+    total,
+    cached: 0,
+    failed: 0,
+  };
+  options?.onProgress?.({ ...state });
+
+  await Promise.allSettled(
+    WARMUP_LINE_IDS.map(async (lineId) => {
+      const profile = NPC_PROFILES[lineId];
+      try {
+        const result = await synthesizeNeuralSpeech(
+          config,
+          { lineId, text: profile.greeting },
+          {
+            fetchImpl: options?.fetchImpl,
+            cache,
+            timeoutMs: options?.timeoutMs,
+            signal: options?.signal,
+          }
+        );
+        if (result.ok) {
+          state.cached += 1;
+        } else {
+          state.failed += 1;
+          logger.warn(
+            `[Midnight Switchboard] TTS warmup skipped Line ${lineId} (${profile.npcId}): ${result.reason}`
+          );
+        }
+      } catch (err) {
+        state.failed += 1;
+        logger.warn(
+          `[Midnight Switchboard] TTS warmup error on Line ${lineId} (${profile.npcId}): ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      } finally {
+        options?.onProgress?.({ ...state });
+      }
+    })
+  );
+
+  state.inProgress = false;
+  state.ready = state.cached === total;
+  options?.onProgress?.({ ...state });
+
+  if (state.ready) {
+    logger.info(
+      `[Midnight Switchboard] TTS opening greetings warmed (${state.cached}/${state.total} cached).`
+    );
+  } else {
+    logger.warn(
+      `[Midnight Switchboard] TTS warmup partial (${state.cached}/${state.total} cached, ${state.failed} failed).`
+    );
+  }
+
+  return { ...state };
 }

@@ -135,6 +135,17 @@
     - Line 4 (`aura-2-hyperion-en`, O-0): HTTP `200` `audio/mpeg`, `41,904` bytes (`2872ms` miss; `477ms` warm direct).
   - Muted headless Chromium E2E (`--mute-audio` + silenced `speechSynthesis`, 18/18 assertions passed, 0 console/page errors, 0 fourth-wall violations): verified desktop (`1440×900`) fallback & neural TTS barge-in/mute flows and mobile (`390×844`) modal geometry & zero-overlap layout.
 
-### Remaining (Submission)
-- [ ] Once Trust Hub individual verification clears and US virtual number is added to Keychain (`trinity.twilio-hackathon.phone-number`), run `PUBLIC_BASE_URL=https://<public-host> npm run twilio:sync-webhooks` to bind PSTN + TwiML App in 10 seconds.
-- [ ] Deploy on Render (or HTTPS tunnel), run end-to-end live phone call + browser WebRTC callback test, and record 3-minute English Demo video for Devpost submission.
+### M4: Launch Polish & Devpost Submission Pack (Completed)
+- **Non-Blocking Startup TTS Greeting Warmup (`UX-M3-02`: `server/tts/deepgram.ts`, `server/app.ts`, `server/config.ts`, `.env.example`)**
+  - Added fault-tolerant async `warmupOpeningGreetings` pre-warming all 4 opening greetings into the in-memory `NeuralTtsLruCache` on startup whenever `DEEPGRAM_API_KEY` is configured (auto-disabled in `NODE_ENV=test` / `VITEST` or `TTS_WARMUP=false`), without blocking HTTP binding or `/api/health`.
+  - Exposed read-only warmup status fields (`ttsWarmupReady`, `ttsWarmupCached`, `ttsWarmupTotal`, `ttsWarmupInProgress`) on `GET /api/health` and clean `AbortController` cancellation on server close.
+- **Line 1 Enraged Onset Prosody Fix (`UX-M3-01`: `server/game/engine.ts`)**
+  - Adjusted Dr. Vance's voice-locked interruption opening from bare ALL-CAPS `"NO! STOP TALKING OVER ME!"` to `"No, wait—stop talking over me!"` so `aura-2-orpheus-en` articulates the onset crisply without losing emotional urgency.
+- **Repository Audit, Polished `README.md` & Submission Assets (`README.md`, `docs/DEVPOST_SUBMISSION.md`, `docs/architecture.svg`, `docs/DEMO_SCRIPT.md`)**
+  - Audited full repo: standard MIT `LICENSE` verified, zero plaintext secrets/tokens, unified `hi@breakneo.cv` contact email, and zero fourth-wall regressions in `web/`.
+  - Upgraded `README.md` with 10-second judge quick-try entries (`+1 (229) 321-5933` + `<LIVE_DEMO_URL>`), 3-step experience tour, Mermaid system diagram, and 5-criterion judging rubric alignment.
+  - Authored `docs/DEVPOST_SUBMISSION.md` (with 53-char Tagline, 90s Judge Testing Guide, full story, Built With tags, and 177-char Superteam Earn Proof of Work summary), dark CRT `docs/architecture.svg`, and timed `2:35` `docs/DEMO_SCRIPT.md`.
+
+### Remaining (Final Public Deploy & Video Recording)
+- [ ] Deploy persistent public host, replace `<LIVE_DEMO_URL>` in `README.md` & `docs/DEVPOST_SUBMISSION.md`, and run `PUBLIC_BASE_URL=https://<public-host> npm run twilio:sync-webhooks`.
+- [ ] Record the `2:35` English demo video using `docs/DEMO_SCRIPT.md` + `docs/architecture.svg` and submit to Devpost & Superteam Earn.

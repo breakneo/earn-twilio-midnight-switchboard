@@ -2,116 +2,111 @@
 
 > **Station 9 · Arctic Subsea Relay · December 31, 1999 · 23:47:00**
 >
-> A voice-first crisis thriller built for the **Twilio Voice AI Hackathon (Track 2: The Voice-First NPC)**.
+> A real-time, multi-character voice-first survival switchboard thriller built for the **Twilio Voice AI Hackathon — Track 2: The Voice-First NPC**.
 
-Thirteen minutes before the Y2K rollover, subsea relay **Station 9** goes dark under total bulkhead lockdown. You are the sole switchboard operator on duty. Using **live voice and DTMF keypad tones (`1`–`4`, `*`, `#`) on a single unbroken phone call**, you hot-patch between four distinct callers—interrogating contradictions, suppressing panic, uncovering secrets, and keying a final three-digit directive before midnight.
-
----
-
-## Highlights & Twilio Voice Capabilities
-
-- **Zero-Drop Multi-NPC Line Patching (`WS /ws/conversation-relay`)**: Press DTMF `1`–`4` or speak `"switch to line 3"` mid-call to hot-swap NPC personas, memory contexts, and Twilio ConversationRelay `<Language>` voice profiles (`en-US`, `en-AU`, `en-IN`, `en-GB`, defaulting to **ElevenLabs `flash_v2_5`** neural voices with `Google` also supported) without dropping the call.
-- **Studio-Grade Web Neural Voice (`POST /api/tts`)**: Powered by **Deepgram Aura-2** (`aura-2-orpheus-en`, `aura-2-thalia-en`, `aura-2-apollo-en`, `aura-2-hyperion-en`) with automatic Aura-1 fallback, 64-entry in-memory LRU caching for instant opening-line playback, immediate barge-in cancellation on line switch/interrupt/mute, and natural browser speech fallback when no `DEEPGRAM_API_KEY` is configured.
-- **Official `@twilio/voice-sdk` Browser Softphone + Dual-Mode Console**: Automatically upgrades to a live Twilio WebRTC `Device` (`device.connect`, `call.sendDigits`, `device.on("incoming")` callback pickup) when Twilio credentials and a public HTTPS `PUBLIC_BASE_URL` are active, while preserving an instant zero-credential local desk console on `http://localhost`.
-- **Dynamic Interruption Control (`interruptible: "any"` ↔ `"dtmf"`)**: When Chief Engineer **Dr. Marcus Vance** (Line 1) spikes above `80%` panic, he locks out voice interruptions and shouts over you—forcing you to transmit the switchboard calm tone (`#`) via DTMF or gather counter-evidence on another line.
-- **Multi-Tier Streaming LLM Failover**: Primary **Google Gemini (`gemini-2.5-flash`, zero thinking budget)** → automatic **Groq** fast OpenAI-compatible failover (`qwen/qwen3.8-27b`, triggers seamlessly on HTTP 429 / >4.5s first-token timeout, with automatic recovery if a retired model ID is configured) → deterministic local dramatic engine. Spoken output is streamed live with zero Markdown/stage-direction artifacts while safely parsing structured state deltas (`trustDelta`, `panicDelta`, `revealClue`, `switchLine`, `calmAccepted`).
-- **Cross-Line Emergent Memory & Autonomous Outbound Callbacks (`POST /api/outbound-call`)**: Leak intern **Kai Mercer's** hiding spot to **Elena Rostova** (Line 2) and Line 3 immediately flashes **URGENT**. Hang up and the caller you betrayed or provoked initiates a live outbound callback via Twilio Calls REST API—supporting both **zero-roaming browser softphone callbacks (`client:operator-<sessionId>`)** and guarded E.164 PSTN callbacks.
-- **4 Branching Endings**:
-  - `742#` — **Manual Valve Reset** (Rescue Bay 2 & stabilize the core)
-  - `999#` — **Epoch Broadcast** (Awaken O-0's hidden black-box truth archive)
-  - `000#` — **Corporate Cover-Up** (Purge telemetry logs for Elena)
-  - `00:00:00` — **Midnight Meltdown** (Thermal ceiling breached)
+Thirteen minutes before the Y2K rollover, subsea relay **Station 9** seals under emergency bulkhead lockdown. You are the sole switchboard operator on duty. Across **one unbroken live phone call**, you use your voice and real DTMF keypad tones (`1`–`4`, `*`, `#`) to hot-patch between four autonomous callers with competing agendas—cross-examining contradictions, breaking through voice-override rage with the `#` calm tone, keying a final three-digit directive before midnight, and getting **called back by the caller you provoked or betrayed** after you hang up.
 
 ---
 
-## Architecture
+## Try It in 10 Seconds (Judges & Players)
+
+| Experience Entry | How to Connect | What You Get |
+| --- | --- | --- |
+| **Live Twilio PSTN Hotline** | Dial **`+1 (229) 321-5933`** from any phone | Real Twilio Voice + ConversationRelay call with 4 distinct **ElevenLabs `flash_v2_5`** neural voices, Deepgram `nova-3-general` STT, live barge-in, DTMF hot-patching, and real outbound callbacks |
+| **Retro Switchboard Web Console** | Open **`<LIVE_DEMO_URL>`** *(replace with live public URL upon deploy)* | Interactive 1999 CRT switchboard desk with pre-warmed **Deepgram Aura-2** voices, live telemetry tape, 4-line patch bay, 12-key DTMF pad, and auto-upgraded `@twilio/voice-sdk` WebRTC softphone |
+
+### 3-Step Switchboard Experience Tour
+1. **Hot-Patch 4 Voices Without Dropping the Call (`1`–`4`)**: Press DTMF `1`–`4` (or say *"switch to line 3"*) to jump instantaneously between **Dr. Marcus Vance** (Line 1, Reactor Deck), **Elena Rostova** (Line 2, Corporate Crisis Director), **Kai Mercer** (Line 3, Vent 3-C Intern), and **O-0** (Line 4, Legacy Mainframe Core)—switching ConversationRelay `<Language>` voice profiles in milliseconds with zero call drops.
+2. **Survive Dynamic Voice-Lock & Calm with `#`**: Push Dr. Vance past `80%` panic and he locks out voice interruptions (`interruptible: "dtmf"`), shouting straight over you until you transmit the switchboard calm chime (`#`) via keypad—or gather counter-evidence on another trunk.
+3. **Trigger Multi-Endings & Real Outbound Callbacks**: Uncover cross-line lies to unlock and dial **`742#`** (Rescue Bay 2), **`999#`** (Broadcast O-0's Black-Box Archive), **`000#`** (Corporate Cover-Up), or run down the clock to **`00:00:00`** (Meltdown). **Hang up at any point**—and within seconds, the caller you betrayed, exposed, or rescued initiates a live **Twilio Outbound Call** back to you.
+
+---
+
+## System Architecture
+
+> High-resolution diagram for Devpost & video showcase: [`docs/architecture.svg`](docs/architecture.svg)
 
 ```mermaid
 flowchart LR
-    Caller["PSTN Phone / @twilio/voice-sdk Handset"] -->|Inbound / WebRTC| TwiML["POST /twiml/voice\nPOST /twiml/outbound\n(Optional X-Twilio-Signature)"]
-    TwiML -->|"<Connect><ConversationRelay><Language/>"| Relay["WS /ws/conversation-relay"]
-    Relay --> Engine["Station 9 Game Engine\n(4 NPCs · Panic/Trust · DTMF Router · 4 Endings)"]
-    Engine --> LLM["Multi-Tier Streaming LLM\n(Gemini 2.5 Flash -> Groq Fast Failover -> Local Engine)"]
-    Engine --> Store["Atomic JSON Session Store\n(Cross-Call Memory & Callback Queue)"]
-    Relay -->|Real-Time Events| Telemetry["WS /ws/telemetry"]
-    Telemetry --> UI["Retro Switchboard Web Console\n(CRT Tape · 4-Line Patch Bay · 12-Key DTMF)"]
-    Engine -->|Hangup Callback Trigger| Outbound["POST /api/outbound-call\n(client: Softphone + E.164 Allowlist + Rate Limit)"]
-    Outbound -->|Twilio REST API| Caller
+    Caller["PSTN Phone (+1 229-321-5933)\n& @twilio/voice-sdk WebRTC Handset"] -->|Inbound Call / WebRTC| TwiML["Express Server\nPOST /twiml/voice & /twiml/outbound\n(HMAC-SHA1 X-Twilio-Signature)"]
+    TwiML -->|"<Connect><ConversationRelay>\n4x <Language> Voice Profiles"| Relay["Twilio ConversationRelay WSS\nWS /ws/conversation-relay\n(Deepgram nova-3 STT · DTMF · Barge-In)"]
+    Relay <-->|Token Stream + Language Frames| Engine["Multi-Persona Autonomous State Machine\n(4 Callers · Trust/Panic · Cross-Line Memory\nDynamic interruptible: any/dtmf · 4 Endings)"]
+    Engine -->|Primary Stream (0 thinking budget)| Gemini["Google Gemini 2.5 Flash"]
+    Gemini -.->|Auto Failover (429 / >4.5s TTFT)| Groq["Groq Qwen (qwen/qwen3.8-27b)"]
+    Groq -.->|Deterministic Guardrail| Scripted["Local Dramatic Engine"]
+    Engine <--> Store["Atomic JSON Session Store\n(Cross-Call Memory & Callback Queue)"]
+    Relay -->|ElevenLabs flash_v2_5 Audio| Caller
+    Engine -->|Real-Time Telemetry| Telemetry["WS /ws/telemetry -> Retro CRT Console\n(Deepgram Aura-2 Pre-Warmed LRU TTS)"]
+    Engine -->|Hangup Trigger| Outbound["POST /api/outbound-call\n(Twilio Calls REST API\nE.164 Allowlist & Rate Limit)"]
+    Outbound -->|Autonomous Callback| Caller
 ```
 
 ---
 
-## Twilio ConversationRelay Technical Checklist
+## Cast of Four Autonomous Callers
 
-| Capability | Implementation |
-| --- | --- |
-| Inbound TwiML | `POST /twiml/voice` returns XML-escaped `<Response><Connect><ConversationRelay dtmfDetection="true" interruptible="any" ...>` with 4 `<Language>` character voice profiles |
-| Outbound Callback TwiML | `POST /twiml/outbound` routes straight into the confronting NPC's voice & opening line with `<Parameter name="callback" value="true" />` |
-| ConversationRelay Protocol | `WS /ws/conversation-relay` handles `setup`, `prompt`, `dtmf`, `interrupt`, and `error`; streams `{ type: "text", token, lang, last, interruptible }` and `{ type: "language", ttsLanguage, transcriptionLanguage }` |
-| Webhook Security | `server/twilio/signature.ts` validates `X-Twilio-Signature` (HMAC-SHA1 + `timingSafeEqual`) when `TWILIO_VALIDATE_SIGNATURE=true` |
-| Voice JS SDK Softphone | `POST /api/voice-token` issues HS256 Twilio Access Token JWTs (`VoiceGrant` with `incoming.allow: true` + `outgoing.application_sid`), consumed by `@twilio/voice-sdk` `Device` in the browser |
-| Anti-Fraud Outbound Guard | `POST /api/outbound-call` supports `client:operator-<sessionId>` browser callbacks and E.164 PSTN numbers with strict format validation, sliding-window rate limits (`RATE_LIMIT_PER_MIN`), and optional `OUTBOUND_ALLOWLIST` |
+| Line | Caller | Voice Profile (Twilio / Web Console) | Motivation & Secret |
+| --- | --- | --- | --- |
+| **Line 1** | **Dr. Marcus Vance** (`EXT 101`) | ElevenLabs `flash_v2_5` (`en-US`) / Deepgram `aura-2-orpheus-en` | Paranoid Chief Engineer demanding an immediate core vent—hiding two technicians sealed inside Bay 2. Spikes into `interruptible: "dtmf"` rage above `80%` panic. |
+| **Line 2** | **Elena Rostova** (`EXT 204`) | ElevenLabs `flash_v2_5` (`en-AU`) / Deepgram `aura-2-thalia-en` | Calculating Corporate Crisis Director pressuring you to dial `000#` to wipe black-box telemetry and hunting intern Kai Mercer. |
+| **Line 3** | **Kai Mercer** (`EXT 309`) | ElevenLabs `flash_v2_5` (`en-IN`) / Deepgram `aura-2-apollo-en` | Breathless junior intern hiding in Maintenance Vent 3-C holding the real valve bypass (`742#`). Leaks to Elena immediately spike Line 3 to `URGENT`. |
+| **Line 4** | **O-0 Core** (`EXT 000`) | ElevenLabs `flash_v2_5` (`en-GB`) / Deepgram `aura-2-hyperion-en` | Cold 1989 mainframe executing authorized 3-digit `#` directives (`742#`, `000#`, `999#`)—and hiding why it intentionally triggered the lockdown. |
 
 ---
 
-## Quick Start
+## Alignment with Twilio Voice AI Hackathon Judging Criteria
 
-### 1. Install & Run Locally (Zero Credentials Required)
+| Judging Criterion | How Midnight Switchboard Delivers |
+| --- | --- |
+| **Technological Implementation** | Production-grade **Twilio ConversationRelay** (`<Connect><ConversationRelay>` + 4 `<Language>` voice profiles), live `{ type: "language" }` mid-call voice hot-swapping, dynamic `interruptible: "any" ↔ "dtmf"` turn-taking, **ElevenLabs `flash_v2_5`** phone TTS + **Deepgram `nova-3-general`** STT + pre-warmed **Deepgram Aura-2** web TTS LRU cache, **`@twilio/voice-sdk`** WebRTC softphone, timing-safe HMAC-SHA1 `X-Twilio-Signature` validation, and 3-tier streaming LLM failover (**Gemini 2.5 Flash → Groq Qwen → Local Engine**). |
+| **Design & Experience** | Zero-fourth-wall 1999 industrial CRT switchboard aesthetic, 3-second onboarding, tactile 12-key DTMF audio synthesis, instant barge-in audio cancellation, non-blocking startup TTS pre-warming for zero cold-start lag, and responsive desktop + mobile (`390×844`) layout. |
+| **Potential Impact & Utility** | Demonstrates a reusable blueprint for **multi-agent voice routing on a single Twilio call**—directly transferable to crisis simulation training, multi-specialist concierge transfer without cold holds, interactive audio drama, and autonomous post-call follow-up workflows. |
+| **Innovation & Idea** | Turns telephony primitives (`DTMF`, barge-in lockouts, call holds, and **autonomous outbound callbacks after hangup**) into core dramatic mechanics—making the phone itself the game controller. |
+| **Presentation** | Instant judge verification via live US phone number **`+1 (229) 321-5933`**, companion web console, clean vector architecture diagram ([`docs/architecture.svg`](docs/architecture.svg)), complete submission dossier ([`docs/DEVPOST_SUBMISSION.md`](docs/DEVPOST_SUBMISSION.md)), and sub-3-minute demo script ([`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md)). |
+
+---
+
+## Quick Start (Local One-Command Run)
+
+### 1. Zero-Credential Local Mode (Instant Play)
 ```bash
 npm install
 cp .env.example .env
 npm run dev
 ```
-Open `http://localhost:5173` (or run `npm run build && npm start` and open `http://localhost:3001`). Click **ANSWER EMERGENCY CALL** to connect Line 1 immediately.
+Open `http://localhost:5173` (or run `npm run build && npm start` and open `http://localhost:3001`), then click **ANSWER EMERGENCY CALL**. Works immediately out of the box with zero API keys required.
 
-### 2. Run with macOS Keychain Live Credentials (Zero Plaintext Secrets)
-On macOS, credentials stored in Keychain (`trinity.twilio-hackathon.*`, `trinity.google-ai-studio.free-tier`, `trinity.groq.free-tier`, `trinity.deepgram*`) load directly into the server process without ever writing secrets to disk (`.env` and explicit shell variables take precedence):
-
+### 2. Full Live Mode (Twilio + Gemini/Groq + Deepgram Aura-2)
+Configure your keys in `.env` (see [`.env.example`](.env.example)), or on macOS load them directly from Keychain with zero plaintext secrets on disk:
 ```bash
-npm run dev:live      # Dev mode with Keychain credentials
-npm run build && npm run start:live   # Production mode with Keychain credentials
+npm run build && npm run start:live
 ```
+When `DEEPGRAM_API_KEY` is configured (and `NODE_ENV !== "test"` and `TTS_WARMUP !== "false"`), the server automatically pre-warms all 4 opening greetings asynchronously into its in-memory LRU cache without blocking port binding or `/api/health` (monitored via `ttsWarmupReady` and `ttsWarmupCached`).
 
-### 3. Deploy to Render (One-Click Blueprint) or Docker
-This repository ships with [`render.yaml`](render.yaml) (Render Free Web Service blueprint) and a multi-stage [`Dockerfile`](Dockerfile):
-
-1. **Render Blueprint**: Create a new Blueprint / Web Service from this repo on Render. Render automatically runs `npm ci && npm run build`, starts `npm start`, and monitors `/api/health`.
-2. **Environment Secrets**: Add `GEMINI_API_KEY`, `GROQ_API_KEY`, `DEEPGRAM_API_KEY`, and your Twilio keys in Render's Environment tab. Express runs with `trust proxy` enabled, so `/twiml/voice`, `/twiml/outbound`, and `/api/voice-token` automatically derive `https://` and `wss://` public callback URLs from Render's reverse-proxy headers (or honor explicit `PUBLIC_BASE_URL` if set).
-3. **Docker**:
-   ```bash
-   docker build -t midnight-switchboard .
-   docker run -p 3001:3001 --env-file .env midnight-switchboard
-   ```
-
-### 4. Connect Public HTTPS Tunnel & Live Twilio Voice
-1. Start an HTTPS tunnel to port `3001` (e.g. `ngrok http 3001` or `cloudflared tunnel --url http://localhost:3001`).
-2. Sync your Twilio TwiML App (and PSTN number, if configured) in one command:
-   ```bash
-   PUBLIC_BASE_URL=https://<your-public-host> npm run twilio:sync-webhooks
-   ```
-   *(Add `--dry-run` to inspect current Twilio settings without making changes.)*
-3. Launch the server with your public origin (and optionally enable webhook signature checks):
-   ```bash
-   PUBLIC_BASE_URL=https://<your-public-host> TWILIO_VALIDATE_SIGNATURE=true npm run start:live
-   ```
-4. Open `https://<your-public-host>` — the browser automatically registers `@twilio/voice-sdk` as `operator-<sessionId>` for live WebRTC voice calls, real DTMF dialing, and live incoming callbacks.
+### 3. Public Cloud Deployment (Render Blueprint / Docker) & Webhook Sync
+- **Render**: Deploy directly from [`render.yaml`](render.yaml) (runs `npm ci && npm run build`, starts `npm start`, monitors `/api/health`, auto-derives `https://` & `wss://` behind reverse proxy via Express `trust proxy`).
+- **Docker**:
+  ```bash
+  docker build -t midnight-switchboard .
+  docker run -p 3001:3001 --env-file .env midnight-switchboard
+  ```
+- **Sync Twilio Webhooks** (TwiML App + PSTN Number):
+  ```bash
+  PUBLIC_BASE_URL=https://<your-public-host> npm run twilio:sync-webhooks
+  ```
+  *(Pass `--dry-run` to inspect current Twilio settings without making changes.)*
 
 ---
 
-## Environment Variables
+## Environment Variables Reference
 
-See [`.env.example`](.env.example) for the complete reference:
-
-- `PORT` / `PUBLIC_BASE_URL` — Server port (`3001`) and public HTTPS origin for TwiML WebSocket URLs.
-- `LLM_PROVIDER` (`gemini` | `groq` | `openai` | `anthropic` | `scripted`).
-- `GEMINI_API_KEY` / `GEMINI_MODEL` (`gemini-2.5-flash`) — Primary streaming LLM.
-- `GROQ_API_KEY` / `GROQ_BASE_URL` / `GROQ_MODEL` (`qwen/qwen3.8-27b`) — Fast automatic failover LLM.
-- `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL`, `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` — Optional alternative providers.
-- `DEEPGRAM_API_KEY` — Optional Deepgram Aura-2 / Aura neural voice API key for `/api/tts` in the web console (falls back gracefully when unset).
-- `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_API_KEY`, `TWILIO_API_SECRET`, `TWILIO_TWIML_APP_SID`, `TWILIO_PHONE_NUMBER`.
-- `TWILIO_VALIDATE_SIGNATURE` (`false` in local dev, set `true` on public webhooks).
-- `TWILIO_TTS_PROVIDER` (`ElevenLabs` default | `Google`), `TWILIO_TRANSCRIPTION_PROVIDER`, `TWILIO_SPEECH_MODEL`.
-- `OUTBOUND_ALLOWLIST`, `RATE_LIMIT_PER_MIN` — Outbound callback anti-fraud controls.
+See [`.env.example`](.env.example) for all options:
+- `PORT`, `PUBLIC_BASE_URL`, `SESSION_STORE_PATH`
+- `LLM_PROVIDER`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_API_KEY`, `GROQ_BASE_URL`, `GROQ_MODEL`, `OPENAI_*`, `ANTHROPIC_*`
+- `DEEPGRAM_API_KEY`, `TTS_WARMUP` (`true` by default outside `NODE_ENV=test`)
+- `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_API_KEY`, `TWILIO_API_SECRET`, `TWILIO_TWIML_APP_SID`, `TWILIO_PHONE_NUMBER`
+- `TWILIO_VALIDATE_SIGNATURE`, `TWILIO_TTS_PROVIDER` (`ElevenLabs` default | `Google`), `TWILIO_TRANSCRIPTION_PROVIDER` (`Deepgram`), `TWILIO_SPEECH_MODEL` (`nova-3-general`)
+- `OUTBOUND_ALLOWLIST`, `RATE_LIMIT_PER_MIN`
 
 ---
 
@@ -119,10 +114,16 @@ See [`.env.example`](.env.example) for the complete reference:
 
 ```bash
 npx tsc --noEmit  # Full TypeScript typecheck
-npm test          # Unit, security, failover & ConversationRelay E2E tests
+npm test          # 40 unit, security, TTS warmup, failover & ConversationRelay E2E tests
 npm run build     # Compile server TypeScript + production Vite bundle
 ```
 
+## Documentation & Submission Assets
+
+- [`docs/DEVPOST_SUBMISSION.md`](docs/DEVPOST_SUBMISSION.md) — Complete Devpost entry, Judge Testing Guide, Built With tags, and Proof of Work summary
+- [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) — Sub-3-minute (`2:35`) English demo video storyboard & timed voiceover script
+- [`docs/architecture.svg`](docs/architecture.svg) — High-contrast retro CRT vector system architecture diagram
+
 ## Contact & License
 
-Contact: `hi@breakneo.cv` · License: MIT — see [`LICENSE`](LICENSE).
+Contact: `hi@breakneo.cv` · License: **MIT** — see [`LICENSE`](LICENSE).
